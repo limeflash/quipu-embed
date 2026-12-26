@@ -80,7 +80,11 @@ gender". `people` is `[{"id":"u7","name":"Ann"}]`.
 
 ## What the model is asked
 
-One message at a time, with the assistant's reply before it as context. The answer is
+One message at a time, with the assistant's reply before it as context, and the notes there are. While all notes fit
+`limits.block`, all of them are sent; otherwise those chosen as in Recall below, by the words of the message and of the
+reply before it, so that a short "no, not any more" still finds the note it is about. Past that limit a request stops
+growing with the memory. A note that was left out cannot be replaced from that message, and a repeat of it is caught only when the
+text is the same. The answer is
 `{"said":[…],"changes":[…]}`: the model first writes out everything the person said about themselves, then proposes
 changes. Without that first step it answers "nothing new" to facts said in passing (measured: 80% against 88% of
 answers used an earlier fact). Notes are written in the language of the person.

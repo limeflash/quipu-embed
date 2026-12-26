@@ -29,7 +29,7 @@ fn line(note: &Note) -> String {
 
 /// All notes while they fit in `budget` characters, else those closest to the message and the
 /// latest ones; in the order of their ids.
-fn choose<'a>(notes: &'a [Note], message: &str, budget: usize) -> Vec<&'a Note> {
+pub fn choose<'a>(notes: &'a [Note], message: &str, budget: usize) -> Vec<&'a Note> {
     let wanted = stems(message);
     let mut ranked: Vec<_> = notes
         .iter()

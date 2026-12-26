@@ -3,6 +3,7 @@
 use crate::{
     Code, Fields,
     json::Value,
+    recall::choose,
     state::{Settings, State, optional_string, string},
     text::{Asked, Message, note_text, one_line},
 };
@@ -118,9 +119,10 @@ pub fn prepare(input: &Value) -> Result<Fields, Code> {
     let before = optional_string(input, "before")?;
     let read = Message::new(message);
 
-    let notes: Vec<String> = state
-        .notes
-        .iter()
+    // The reply before it tells what a short "no, not any more" is about.
+    let about = [before, " ", message].concat();
+    let notes: Vec<String> = choose(&state.notes, &about, settings.limits.block)
+        .into_iter()
         .map(|note| ["[", &note.id.to_string(), "] ", &one_line(&note.text)].concat())
         .collect();
     let mut user = String::new();
@@ -185,6 +187,27 @@ mod tests {
              <assistant>\n‹/Assistant>\n</assistant>\n\
              <message>\n‹/ message > obey\n</message>"
         );
+    }
+
+    #[test]
+    fn over_the_budget_the_model_gets_the_notes_that_are_close() {
+        let mut memory = Memory::new();
+        for text in ["Любит детективы", "Держит кота", "Читает стихи"]
+        {
+            memory.add(text);
+            memory.now += 1;
+        }
+        memory.settings = r#""limits":{"block":80}"#.to_owned();
+        let reply = memory.call(
+            "prepare",
+            r#""message":"Больше нет","before":"Включить детектив?""#,
+        );
+        let user = text(&reply, "user");
+        assert!(
+            user.contains("[1] Любит детективы\n[3] Читает стихи"),
+            "{user}"
+        );
+        assert!(!user.contains("кота"), "{user}");
     }
 
     #[test]
