@@ -14,6 +14,35 @@ undo it, change it or switch memory off.
 - **Statistics without text.** Ready numbers for the person and for the owner of the app.
 - **Small.** One WebAssembly file and a thin wrapper, no dependencies.
 
+## Use
+
+```js
+import { createMemory } from "quipu-embed";
+import wasm from "quipu-embed/quipu_embed.wasm";
+
+const memory = createMemory({ wasm, store, model, rules, timeZone: "Europe/Berlin" });
+const mine = memory.forUser(userId);
+
+// Before the answer: what the assistant should know.
+const { block } = await mine.recall({ message });
+
+// Beside the answer: what is worth remembering.
+const { changes } = await mine.learn({ message, before, from: conversationId });
+
+// "Undo" under the answer.
+await mine.undo(changes.map(change => change.n));
+```
+
+`store` is a few functions over your database, `model` is one function that calls your model. To try it with no key and
+no database, build the core and run the example:
+
+```sh
+cargo build --release --target wasm32-unknown-unknown
+node js/example.mjs
+```
+
+There is no package yet: build the `.wasm` from source and put it beside the files in `js/`.
+
 How it works and why: [docs/DESIGN.md](docs/DESIGN.md). It grew out of [Quipu](https://github.com/limeflash/quipu),
 memory for coding agents.
 

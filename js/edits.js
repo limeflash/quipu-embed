@@ -1,0 +1,201 @@
+// @ts-check
+// What the person does by hand. Unlike recall and learn, these throw.
+import { askModel } from './answering.js';
+import { changeCounts, undoCounts } from './counters.js';
+import { withDeadline } from './deadline.js';
+import { MemoryError, badInput } from './errors.js';
+
+/**
+ * @typedef {import('./index.js').UserMemory} UserMemory
+ * @typedef {import('./index.js').Person} Person
+ * @typedef {import('./protocol.js').Context} Context
+ * @typedef {import('./protocol.js').Increments} Increments
+ */
+
+/** @param {unknown} id */
+function checkId(id) {
+  if (!Number.isSafeInteger(id)) {
+    throw badInput('a note id must be an integer');
+  }
+}
+
+/** @param {unknown} list */
+function isListOfStrings(list) {
+  return Array.isArray(list) && list.every(item => typeof item === 'string');
+}
+
+/**
+ * Asks the model for the group and the person of a note. Null when it gives no answer in time.
+ *
+ * @param {Context} context
+ * @param {{ system: string, user: string }} prompt
+ * @param {{ tokensIn: number, tokensOut: number }} spent
+ * @returns {Promise<string | null>}
+ */
+async function sortAnswer(context, prompt, spent) {
+  try {
+    return await withDeadline(context.limits.learnMs, undefined, signal => {
+      return askModel(context, prompt, signal, spent);
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @param {Context} context
+ * @param {string} user
+ */
+export function createEdits(context, user) {
+  const { records, counters, invoke, store } = context;
+
+  /** @param {Increments} increments */
+  function count(increments) {
+    return counters.defer(counters.count(user, increments));
+  }
+
+  /**
+   * One change by hand: apply it to a fresh read, save, count.
+   *
+   * @param {'add' | 'edit' | 'remove' | 'drop'} operation
+   * @param {Record<string, unknown>} args
+   * @param {Increments} [more]
+   */
+  async function change(operation, args, more) {
+    const changes = await records.update(user, async record => {
+      const reply = await invoke(operation, record?.state ?? null, args);
+      return { value: reply.changes, write: reply };
+    });
+    await count({ ...more, ...changeCounts(changes) });
+    return { changes };
+  }
+
+  /**
+   * @param {string} text
+   * @param {{ people?: Person[] }} [options]
+   */
+  async function add(text, { people = [] } = {}) {
+    if (typeof text !== 'string' || !Array.isArray(people)) {
+      throw badInput('a note needs a text and a list of people');
+    }
+    const state = (await records.load(user))?.state ?? null;
+    const rules = context.rulesFor(user);
+    const plain = { text, rules, people, group: '', person: '' };
+    // A dry run: a note the core refuses, a password for one, must not reach the model.
+    await invoke('add', state, plain);
+    const prompt = await invoke('sort', state, { text, rules, people });
+    const spent = { tokensIn: 0, tokensOut: 0 };
+    const answer = await sortAnswer(context, prompt, spent);
+    if (answer === null) {
+      return change('add', plain, spent);
+    }
+    try {
+      return await change('add', { text, rules, people, answer }, spent);
+    } catch (error) {
+      if (error instanceof MemoryError && error.code === 'answer') {
+        return change('add', plain, spent);
+      }
+      throw error;
+    }
+  }
+
+  /** @type {UserMemory['notes']} */
+  const notes = {
+    async list() {
+      return (await records.read(user))?.notes ?? [];
+    },
+
+    export() {
+      return records.read(user);
+    },
+
+    add,
+
+    async edit(id, text, group) {
+      checkId(id);
+      if (typeof text !== 'string' || (group !== undefined && typeof group !== 'string')) {
+        throw badInput('text and group must be strings');
+      }
+      return change('edit', { id, text, group, rules: context.rulesFor(user) });
+    },
+
+    async remove(id) {
+      checkId(id);
+      return change('remove', { id });
+    },
+
+    async clear() {
+      const removed = await records.update(user, async record => {
+        const reply = await invoke('clear', record?.state ?? null);
+        return { value: record?.state.notes.length ?? 0, write: reply };
+      });
+      await count(removed > 0 ? { edited: removed } : {});
+    },
+  };
+
+  /** @type {Omit<UserMemory, 'recall' | 'learn' | 'stats'>} */
+  const edits = {
+    notes,
+
+    async undo(numbers) {
+      if (!Array.isArray(numbers) || !numbers.every(number => Number.isSafeInteger(number))) {
+        throw badInput('undo takes a list of change numbers');
+      }
+      if (numbers.length === 0) {
+        return { undone: [], refused: [] };
+      }
+      const result = await records.update(user, async record => {
+        const reply = await invoke('undo', record?.state ?? null, { n: numbers });
+        const { undone, refused } = reply;
+        return { value: { undone, refused }, write: undone.length > 0 ? reply : undefined };
+      });
+      await count(undoCounts(result.undone));
+      return result;
+    },
+
+    async drop(from) {
+      if (!isListOfStrings(from)) {
+        throw badInput('drop takes a list of conversation ids');
+      }
+      // Saved even when no note goes: it stops a learn from one of these conversations.
+      return from.length === 0 ? { changes: [] } : change('drop', { from });
+    },
+
+    async enabled() {
+      return (await records.read(user))?.on ?? true;
+    },
+
+    async setEnabled(on, { clear = false } = {}) {
+      if (typeof on !== 'boolean' || typeof clear !== 'boolean') {
+        throw badInput('setEnabled takes true or false');
+      }
+      const result = await records.update(user, async record => {
+        let state = record?.state ?? null;
+        const value = {
+          turned: (state?.on ?? true) !== on,
+          removed: clear ? state?.notes?.length ?? 0 : 0,
+        };
+        if (clear) {
+          state = (await invoke('clear', state)).state;
+        }
+        return { value, write: await invoke('switch', state, { on }) };
+      });
+      /** @type {Increments} */
+      const increments = result.removed > 0 ? { edited: result.removed } : {};
+      if (result.turned) {
+        increments[on ? 'turnedOn' : 'turnedOff'] = 1;
+      }
+      await count(increments);
+    },
+
+    async forget() {
+      try {
+        await store.forget(user);
+      } catch {
+        throw new MemoryError('store');
+      }
+    },
+  };
+
+  return edits;
+}

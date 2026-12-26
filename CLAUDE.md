@@ -9,4 +9,4 @@ Read [docs/DESIGN.md](docs/DESIGN.md) first. A change to it comes before the cod
 - **This repository is public.** No personal names, paths, emails, names of private projects or real conversations in
   code, tests, docs or commit messages.
 - Docs and comments in English. Tests include text in other languages, Cyrillic at least.
-- Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `node --test js/`.
+- Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `node --test "js/*.test.js"`, `npx -p typescript@5.9 tsc -p js`.
