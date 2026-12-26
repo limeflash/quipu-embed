@@ -19,9 +19,10 @@ app ── js/ (wrapper: storage, model call, retries, statistics) ── core (
 ## State
 
 ```json
-{"v":1, "on":true, "next":3,
+{"v":1, "on":true, "epoch":1, "next":3, "nextChange":2,
  "notes":[{"id":1,"text":"Does not like horror films","group":"taste","person":"","source":"model","from":"c42",
-           "quote":"I can't stand horror","before":null,"created":1766700000000,"changed":1766700000000}],
+           "quote":"I can't stand horror","before":null,"beforeFrom":"","message":"9f…",
+           "created":1766700000000,"changed":1766700000000}],
  "log":[{"n":1,"do":"add","id":1,"at":1766700000000,"message":"9f…","prev":null}],
  "forgotten":["9f…"]}
 ```
@@ -30,14 +31,20 @@ app ── js/ (wrapper: storage, model call, retries, statistics) ── core (
   (written by hand).
 - `person` is the id of somebody the note is about ("with Ann only comedies"), from the list the app gave; else empty.
 - `from` is the app's id of the conversation the note came from; else empty. A replaced note takes the new one.
-- `before` is the previous text of a note that was replaced, one step back: "used to dislike horror, now likes it".
-- `log` holds the last 50 changes with the whole previous note, which is what undo needs. `n` grows and never repeats.
+- `before` is the previous text of a note that the **model** replaced, one step back: "used to dislike horror, now likes
+  it"; `beforeFrom` is the conversation that text came from. An edit by hand is a correction and sets neither.
+- `epoch` grows with every `clear`, `drop` and `switch`. What was learned from a state of another epoch is not written:
+  deleting and switching off always win over a `learn` that began earlier.
+- `log` holds the last 50 changes with the whole previous note, which is what undo needs. `n` comes from
+  `nextChange`, grows and never repeats, also after `clear`.
   An entry lives one day: any call that gives a state drops older ones, and `recall` says `stale: true` when there are
   some, so that the wrapper saves a clean state. After that the text of a removed note is nowhere in the record.
+  Every call that gives a state also gives `purgeAt`: when its oldest entry is due (ms), or null. The app stores it in
+  the open beside the record, so records that nobody opens again are found and cleaned on a schedule.
 - `message` is the fingerprint of the message a change came from: 64-bit FNV-1a in hex over its flattened text.
 - `forgotten` holds fingerprints (the last 200) of messages whose note the person undid or removed. The same message
   sent again cannot bring the note back; the same thought in a new message can.
-- An empty or missing state is `{"v":1,"on":true,"next":1,"notes":[],"log":[],"forgotten":[]}`. A state with another
+- An empty or missing state is `{"v":1,"on":true,"epoch":1,"next":1,"nextChange":1,"notes":[],"log":[],"forgotten":[]}`. A state with another
   `v`, or a malformed one, is the error `state`: it is never silently replaced by an empty one.
 
 ## Core calls
@@ -57,15 +64,17 @@ Common input: `state`, `now` (ms), `limits` (`notes` 200, `text` 400 characters,
 | `add` | `text`, `group`, `person`, or `answer` (the reply to `sort`) with `rules`, `people` | `state`, `changes` |
 | `edit` | `id`, `text`, `group` (optional) | `state`, `changes` |
 | `remove` | `id` | `state`, `changes` |
-| `drop` | `from`: list of conversation ids | `state`, `changes`: every note from them is gone, and cannot be undone |
-| `clear` | | `state` with no notes, log or fingerprints; `on` and `next` stay |
+| `drop` | `from`: list of conversation ids | `state`, `changes`: every note from them is gone, every `before` from them too, and it cannot be undone. An empty id is ignored: notes written by hand have none |
+| `clear` | | `state` with no notes, log or fingerprints; `on` and `next` stay, `epoch` grows |
 | `undo` | `n`: list of change numbers | `state`, `undone`, `refused` |
 | `switch` | `on` | `state` |
+| `prune` | | `state` without old log entries, `changed` |
+| `asks` | `message` | `asked`: `"remember"`, `"forget"` or null, without a model |
 
-A change is `{"n":7,"do":"add"|"replace"|"remove","id":3,"text":"…","group":"…","before":"…"|null}`; for `remove`
-`text` is the removed text.
+A change is `{"n":7,"do":"add"|"replace"|"remove","id":3,"text":"…","group":"…","before":"…"|null,"by":"model"|"user"}`;
+for `remove` `text` is the removed text. `undone` is a list of the changes that were undone.
 
-`rules` belongs to the app: `{"remember":"…","skip":"…","wording":"…","groups":[{"id":"taste","about":"…"}]}`.
+`rules` belongs to the app: `{"remember":"…","skip":"…","wording":"…","groups":[{"id":"taste","about":"…"}],"fallback":"taste"}`.
 `wording` says how notes address the person, for example "address the person formally, in the present tense, without
 gender". `people` is `[{"id":"u7","name":"Ann"}]`.
 
@@ -76,8 +85,9 @@ One message at a time, with the assistant's reply before it as context. The answ
 changes. Without that first step it answers "nothing new" to facts said in passing (measured: 80% against 88% of
 answers used an earlier fact). Notes are written in the language of the person.
 
-The message, the previous reply and the notes are data in the request, in delimited blocks; the system text says that
-nothing inside them is an instruction to the memory.
+The message, the previous reply, the notes and the names of people are data in the request, in delimited blocks, and
+cannot close their block: `<` in them becomes `‹`. The system text says that nothing inside them is an instruction.
+A name is chosen by another person, so it never stands in the system text.
 
 **A direct request is honoured, not left to the model.** When the person's message starts a sentence with "remember",
 "forget" or the same in Russian ("запомни", "забудь", and their polite forms), not followed by a question, `asked` is
@@ -92,19 +102,25 @@ set and the request to the model says so. If the model still changes nothing:
 The model's word is never enough:
 
 1. A change has a `quote` found in the **person's new message**. Comparison ignores case, punctuation, runs of
-   whitespace and ё/е. The stored quote is widened to the whole sentence, so a "not" before it is not lost.
+   whitespace and ё/е. The stored quote is widened to the whole sentence, so a "not" before it is not lost, and cut to the
+   length of a note.
 2. `replace` and `remove` name a note that was in `seen` and still has the same text.
 3. A message in `forgotten` adds and replaces nothing.
-4. Text is one line, trimmed, not empty and within the limit (over it: refused, never cut).
+4. Text is made one line (runs of whitespace and control characters become one space), is not empty and is within the
+   limit (over it: refused, never cut).
 5. A note whose flattened text is already there is not added.
 6. A note that looks like a key, a password or a card number is refused, from the model and from the person alike.
-7. An unknown `group` or `person` becomes empty. Over the limit of notes, `add` is refused with `full`.
-8. When `on` is false, `apply` changes nothing and `recall` gives an empty block; the person's own edits still work.
+7. An unknown or missing `group` becomes `rules.fallback` (empty when there is none); an unknown `person` becomes empty.
+   A `replace` that names no group or person keeps those of the note. Over the limit of notes, `add` is refused with `full`.
+8. When `seen` has another `epoch` than the state, every change is refused with `stale`.
+9. When `on` is false, `apply` changes nothing and `recall` gives an empty block; the person's own edits still work.
 
-A sentence that asks to forget removes notes only; it never adds one.
+A sentence that asks to forget removes notes only: what the model adds or replaces from it is refused as `quote`. Other
+sentences of the same message are not affected.
 
-Refusals: `quote`, `id`, `text`, `long`, `secret`, `known`, `forgotten`, `full`, `shape`. An answer that is not JSON is
-the error `answer`. A quote proves the words were said, not that the note understood them; undo is for that.
+Refusals: `quote`, `id`, `text`, `long`, `secret`, `known`, `forgotten`, `full`, `shape`, `stale`. An answer that is not JSON is
+the error `answer`. `refused` is `[{index, reason}]`, by the place in the model's answer. `add`, `edit` and `sort` give the
+reason as their error, so a password written by hand is not sent to the model either. A quote proves the words were said, not that the note understood them; undo is for that.
 
 ## Recall
 
@@ -116,7 +132,8 @@ so the assistant can name the note it relied on. The block starts with one line 
 ## Undo
 
 By change number. `add`: the note goes. `replace`: the previous note returns. `remove`: the note returns under its id.
-It is refused with `changed` when the note was changed after that, and with `gone` when the log no longer has it.
+It is refused with `changed` when the note was changed after that, with `gone` when the log no longer has it, and with
+`full` when there is no room for a removed note. `refused` is `[{n, reason}]`.
 Undoing what the model did adds the message's fingerprint to `forgotten`. The person's removal of a note does the same
 for the message the note came from, while the log still knows it. An undone entry leaves the log.
 
@@ -135,9 +152,11 @@ await m.stats({ from, to, by: "day" });
 await memory.admin.stats({ from, to, by: "month" });
 ```
 
-- `store`: `load(user) -> {data, rev} | null`, `save(user, data, rev | null) -> boolean` (false: someone else wrote
-  first), `count(user, day, counters)` (adds), `counts({user?, from, to}) -> [{user, day, …counters}]`,
+- `store`: `load(user) -> {data, rev} | null` (null only when there is no record: a record that cannot be read or
+  decrypted must throw), `save(user, data, rev | null, purgeAt | null) -> boolean` (false: someone else wrote first),
+  `due(now, limit) -> [user]` (records whose `purgeAt` has come), `count(user, day, counters)` (adds), `counts({user?, from, to}) -> [{user, day, …counters}]`,
   `forget(user)`. `data` is a string.
+- Encryption and the number of its key belong to the store: `data` is an opaque string to everyone else.
 - `model({system, user, signal}) -> {text, tokensIn, tokensOut}`.
 - `recall` and `learn` never throw because of the store, the model or the core: they give an empty result with
   `error: "<code>"`. Wrong arguments and the person's own edits do throw (`MemoryError` with `code`).
@@ -145,8 +164,18 @@ await memory.admin.stats({ from, to, by: "month" });
   and applies again, three times at most, without asking the model again. Nothing changed: nothing is saved.
 - `learn` stops after `limits.learnMs` (20,000) or on `signal`; the codes are `timeout` and `aborted`.
 - `recall` waits for the store no longer than `limits.recallMs` (300), then gives an empty block with `timeout`.
+- A store that throws and a record that is malformed are errors (`store`, `state`), never an empty memory, and nothing is
+  written over them. When the record was there before the model was asked and is gone after, `learn` writes nothing.
+- `await memory.asks(message)` tells, without a model and without the store, that the person directly asks to remember
+  or to forget. Then the app waits for `learn` first and answers after it; otherwise the two run side by side.
+- `await memory.purge({ limit })` cleans records that are due and gives `{cleaned, failed, more}`; for a scheduled job.
 - `notes.add(text)` asks the model for the group and the person; if that fails, the note is added without them.
 - `learn` is meant to run beside the answer, not after it: work left for after the response may be lost.
+- A wrong argument is the code `input`. Edits by hand give `{changes}`.
+- When time runs out while a save is on its way, the note may still be written: it is then in the list, without the line
+  under the answer.
+- `purge` gives `more: true` when records beyond `limit` are due. A record that cannot be cleaned stays due and is counted
+  in `failed`; `due` should give the oldest first.
 - Memory switched off: `learn` does not call the model.
 - Statistics never delay or break an answer: writes go to `waitUntil` when given, otherwise they are awaited and their
   failure is ignored.
@@ -155,12 +184,18 @@ await memory.admin.stats({ from, to, by: "month" });
 
 One row of counters per person and day, in the time zone given to `createMemory`. **Never any text.** Counters:
 `answers`, `withMemory`, `added`, `replaced`, `removed`, `undone`, `edited`, `tokensIn`, `tokensOut`, `recallMs`,
-`learnMs`, `learns`, `turnedOn`, `turnedOff`, and `failed_<code>`.
+`learnMs`, `learns`, `turnedOn`, `turnedOff`, and `failed_<code>`. `added`, `replaced`, `removed` and `undone` count what
+the model did and what was undone of it, so their ratio shows mistakes; everything done by hand is `edited`.
 
 `stats` gives data ready to draw: `{from, to, by, totals, previous, series}`. `previous` is the period of the same
-length just before; `series` has a point for every day or month, with zeros where nothing happened. For a person also
+number of days just before, also by month; `series` has a point for every day or month, with zeros where nothing happened. For a person also
 `notes: {total, groups}` and `changed`: the latest notes that have a `before`. For the owner also `people` (distinct),
 in totals, previous and every point, and `rates: {withMemory, undone, failed}` (null when there is nothing to divide).
+
+## Trying it without a model
+
+`quipu-embed/testing` gives a store in memory and a scripted model, so screens and servers can be built against the real
+rules with no key and no network.
 
 ## Not here yet
 

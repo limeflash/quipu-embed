@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022", "DOM"],
+    "types": []
+  },
+  "files": [
+    "answering.js",
+    "core.js",
+    "counters.js",
+    "deadline.js",
+    "edits.js",
+    "errors.js",
+    "index.d.ts",
+    "index.js",
+    "protocol.d.ts",
+    "records.js",
+    "stats.js",
+    "testing.d.ts",
+    "testing.js"
+  ]
+}
