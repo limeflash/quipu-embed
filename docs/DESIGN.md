@@ -319,8 +319,6 @@ A tag `vX.Y.Z` starts a workflow that runs all checks, compares the tag and `go/
 CI also builds the core of the previous release and checks both ways: what one core wrote the other reads with the same contents,
 the wrappers of now run their tests with the core of then, and the wrappers of then with the core of now.
 
-REPRO
-
 ## Statistics
 
 One row of counters per person and day, in the time zone given to `createMemory`. **Never any text.** Counters:
