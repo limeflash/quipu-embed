@@ -348,7 +348,7 @@ module in a folder under a tag of its own, so the same commit also gets `go/vX.Y
 **The call `version`** needs no state:
 
 ```json
-{"ok":true,"version":"0.2.0","contract":1,"reads":[1],"writes":1}
+{"ok":true,"version":"0.3.0","contract":1,"reads":[1],"writes":1}
 ```
 
 `contract` is the number of the agreement between a core and a wrapper: the calls, their arguments and replies, and
