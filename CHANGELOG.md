@@ -3,6 +3,15 @@
 One number for the core and both wrappers. What a core and a wrapper promise each other is in
 [docs/DESIGN.md](docs/DESIGN.md#versions). Every release says which contract it has and which record format it writes.
 
+## 0.3.0
+
+Contract 1. Reads and writes record format 1, as before.
+
+- Notes an app already has can be imported with their own dates, up to 200 in one call: the call `import`, in JavaScript
+  `notes.import(list)`, in Go `Notes.Import(ctx, list, options)`. It may be repeated: docs/DESIGN.md, "Import".
+- New reason of a refusal: `date`. New error: `unsupported`, when the core is older than 0.3.0 and has no import.
+- No new counter.
+
 ## 0.2.0
 
 Contract 1. Reads and writes record format 1, as before.
