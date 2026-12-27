@@ -27,16 +27,19 @@ function isListOfStrings(list) {
 }
 
 /**
- * JSON has no NaN and no Infinity: it writes null, which says that the date is not known. Such a
- * date must stay wrong, so that the core refuses it.
+ * Only what the core reads, in a form that JSON keeps: one bad item must not stop the others. JSON
+ * writes NaN as null, which says that the date is not known, and throws at some other values.
  *
  * @param {ImportNote} note
  */
 function asSent(note) {
-  const created = note?.created;
-  // Also an invalid Date, from an app without types: it is written as null too.
-  const lost = created !== undefined && created !== null && JSON.stringify(created) === 'null';
-  return lost ? { ...note, created: String(created) } : note;
+  /** @param {unknown} value */
+  const word = value => (typeof value === 'string' || (value ?? null) === null ? value : 0);
+  const { text, group, person, created } = note ?? {};
+  const dated = (created ?? null) === null || Number.isFinite(created);
+  return {
+    text: word(text), group: word(group), person: word(person), created: dated ? created : 'wrong',
+  };
 }
 
 /**
