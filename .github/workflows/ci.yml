@@ -103,7 +103,10 @@ jobs:
       - name: One version everywhere
         run: node scripts/version.mjs
       - name: The core built on each system
-        run: sha256sum cores/*/quipu_embed.wasm
+        run: |
+          sha256sum cores/*/quipu_embed.wasm
+          # Windows differs in the names of source files: docs/DESIGN.md, "Releases".
+          cmp cores/core-ubuntu-latest/quipu_embed.wasm cores/core-macos-latest/quipu_embed.wasm
       - name: Package
         run: |
           mkdir release
