@@ -9,12 +9,12 @@
 /** @type {readonly ErrorCode[]} */
 const FAILURES = [
   'state', 'newer', 'contract', 'answer', 'timeout', 'aborted', 'conflict', 'store', 'model', 'core',
-  'input',
+  'input', 'unsupported',
 ];
 
 /** @type {readonly RefusalCode[]} */
 const REFUSALS = [
-  'quote', 'id', 'text', 'long', 'secret', 'known', 'forgotten', 'full', 'shape', 'stale',
+  'quote', 'id', 'text', 'long', 'secret', 'known', 'forgotten', 'full', 'shape', 'stale', 'date',
 ];
 
 export class MemoryError extends Error {

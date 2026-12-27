@@ -170,6 +170,25 @@ type AddOptions struct {
 	NoModel bool // do not ask the model for the group and the person
 }
 
+// ImportNote is a note the app already has.
+type ImportNote struct {
+	Text, Group, Person string
+	// Created is when it was made; zero: the date is not known, and it is now, as is a later one.
+	// A time before 1970 is refused as CodeDate.
+	Created time.Time
+}
+
+// ImportOptions are the choices of Notes.Import.
+type ImportOptions struct {
+	People []Person
+}
+
+// ImportResult is what became of one note of an import.
+type ImportResult struct {
+	ID     int64 `json:"id"`     // the new note, or the one that is there for CodeKnown; else zero
+	Reason Code  `json:"reason"` // empty for a note that was taken
+}
+
 // EnabledOptions are the choices of SetEnabled.
 type EnabledOptions struct {
 	Clear bool // also remove every note

@@ -77,7 +77,8 @@ pub struct Note {
     /// The text the model replaced, and the conversation that text came from.
     pub before: Option<String>,
     pub before_from: String,
-    /// The fingerprint of the message the note came from; empty for a note written by hand.
+    /// The fingerprint of the message the note came from; empty for a note written by hand. An
+    /// imported note has that of its text.
     pub message: String,
     pub created: u64,
     pub changed: u64,
@@ -98,6 +99,11 @@ impl Note {
         "created",
         "changed",
     ];
+
+    /// Moved in from the app: of the notes with the source `user` only these have a fingerprint.
+    pub fn imported(&self) -> bool {
+        self.source == By::User && !self.message.is_empty()
+    }
 
     fn read(value: &Value) -> Option<Note> {
         let text = |key| value.get(key)?.as_str().map(str::to_owned);
@@ -612,6 +618,7 @@ mod tests {
                 r#""message":"a","answer":"{\"changes\":[]}","seen":null"#,
             ),
             ("add", r#""text":"Любит кино""#),
+            ("import", r#""notes":[{"text":"Любит кино"}]"#),
             ("edit", r#""id":1,"text":"Любит кино""#),
             ("remove", r#""id":1"#),
             ("drop", r#""from":["c1"]"#),
@@ -733,6 +740,7 @@ mod tests {
     fn every_reply_with_a_state_drops_old_entries() {
         for (operation, fields) in [
             ("add", r#""text":"Любит кино""#),
+            ("import", r#""notes":[{"text":"Любит кино"}]"#),
             ("edit", r#""id":2,"text":"Любит театр""#),
             ("remove", r#""id":2"#),
             ("drop", r#""from":[]"#),

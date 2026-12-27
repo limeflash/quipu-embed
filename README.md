@@ -75,6 +75,18 @@ go get github.com/limeflash/quipu-embed/go@v0.2.0
 To try it with no key and no database, build the core as above and run `go run ./example` in `go/`.
 The package `embedtest` has a store in memory and a scripted model for your own tests.
 
+## Bring the notes you already have
+
+From version 0.3.0, up to 200 notes of one person move in with one call, without the model:
+
+```js
+const { results } = await mine.notes.import([{ text: "Watches with subtitles", group: "habit", created: 1735689600000 }]);
+// Go: results, err := mine.Notes.Import(ctx, notes, quipuembed.ImportOptions{})
+```
+
+Every note gets its answer: an id, or the reason it was refused. The call may be repeated when its answer was lost. What
+a repeat does, and when it can bring a note back, is in [docs/DESIGN.md](docs/DESIGN.md#import).
+
 ## Update the core, and go back
 
 The core (`.wasm`) can be replaced apart from your program. It says what it is:

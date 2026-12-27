@@ -37,6 +37,7 @@ func untouched(t *testing.T, f *fixture, code quipuembed.Code) {
 		"edit":    second(f.user.Notes.Edit(bg, 1, "Любит кино", "")),
 		"remove":  second(f.user.Notes.Remove(bg, 1)),
 		"clear":   f.user.Notes.Clear(bg),
+		"import":  second(f.user.Notes.Import(bg, named("Любит кино"), quipuembed.ImportOptions{})),
 		"undo":    second(f.user.Undo(bg, []int64{1})),
 		"drop":    second(f.user.Drop(bg, []string{"c1"})),
 		"enabled": second(f.user.Enabled(bg)),
@@ -73,9 +74,13 @@ func TestTheVersionOfTheCore(t *testing.T) {
 	f := newFixture(t)
 	got := must(f.memory.Version(bg))(t)
 	want := quipuembed.CoreVersion{Version: quipuembed.Version, Contract: 1, Reads: []int{1}, Writes: 1}
-	// Only scripts/compat.sh names another core; the one built here must say what it is.
-	if os.Getenv("QUIPU_EMBED_WASM") != "" && got.Contract == 0 {
-		want = beforeVersions
+	// Only scripts/compat.sh names another core, an earlier one with its own version or none; the
+	// one built here must say what it is.
+	if os.Getenv("QUIPU_EMBED_WASM") != "" {
+		want.Version = got.Version
+		if got.Contract == 0 {
+			want = beforeVersions
+		}
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("version %+v, want %+v", got, want)

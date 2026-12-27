@@ -22,6 +22,8 @@ const (
 	CodeModel    Code = "model"    // the Model failed
 	CodeCore     Code = "core"     // the WebAssembly core failed
 	CodeInput    Code = "input"    // a wrong argument
+	// The core is too old for this call; nothing was changed.
+	CodeUnsupported Code = "unsupported"
 )
 
 // Why one change was refused. A change made by hand returns the reason as the code of its error.
@@ -36,6 +38,7 @@ const (
 	CodeFull      Code = "full"
 	CodeShape     Code = "shape"
 	CodeStale     Code = "stale"
+	CodeDate      Code = "date" // only of an imported note
 )
 
 // Why one change was not undone; CodeFull is the third reason.
@@ -82,7 +85,7 @@ func CodeOf(err error) Code {
 func isFailure(code Code) bool {
 	switch code {
 	case CodeState, CodeNewer, CodeContract, CodeAnswer, CodeTimeout, CodeAborted, CodeConflict,
-		CodeStore, CodeModel, CodeCore, CodeInput:
+		CodeStore, CodeModel, CodeCore, CodeInput, CodeUnsupported:
 		return true
 	}
 	return false
@@ -93,7 +96,7 @@ func coreCode(sent any) Code {
 	text, _ := sent.(string)
 	switch code := Code(text); code {
 	case CodeQuote, CodeID, CodeText, CodeLong, CodeSecret, CodeKnown, CodeForgotten, CodeFull,
-		CodeShape, CodeStale:
+		CodeShape, CodeStale, CodeDate:
 		return code
 	default:
 		if isFailure(code) {

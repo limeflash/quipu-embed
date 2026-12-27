@@ -1,6 +1,7 @@
 // Types shared between the modules of the wrapper. Not part of the public API.
 import type {
-  Asked, Change, CoreVersion, Limits, Model, Refusal, Rules, State, Store, UndoRefusal, UsedNote,
+  Asked, Change, CoreVersion, ImportResult, Limits, Model, Refusal, Rules, State, Store, UndoRefusal,
+  UsedNote,
 } from './index.js';
 
 interface StateReply {
@@ -19,6 +20,7 @@ export interface CoreReplies {
   recall: { block: string; used: UsedNote[]; total: number; stale: boolean };
   sort: { system: string; user: string };
   add: ChangeReply;
+  import: StateReply & { results: ImportResult[] };
   edit: ChangeReply;
   remove: ChangeReply;
   drop: ChangeReply;
@@ -40,7 +42,10 @@ export interface CoreRequest {
 }
 
 export interface Core {
-  call(request: CoreRequest | { do: 'version' }): object | Promise<object>;
+  /** The last two are the requests without the common input: what the core is and what it knows. */
+  call(
+    request: CoreRequest | { do: 'version' } | { do: 'import'; notes: [] },
+  ): object | Promise<object>;
 }
 
 export interface Invoke {
@@ -50,6 +55,8 @@ export interface Invoke {
     args?: Record<string, unknown>,
   ): Promise<CoreReplies[K]>;
   version(): Promise<CoreVersion>;
+  /** Whether the core knows `import`, a call that an older core of the same contract lacks. */
+  canImport(): Promise<boolean>;
 }
 
 export interface Loaded {

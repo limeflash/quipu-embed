@@ -1,6 +1,7 @@
-/** Why one change was not made. */
+/** Why one change was not made; `date` only of an imported note. */
 export type RefusalCode =
-  | 'quote' | 'id' | 'text' | 'long' | 'secret' | 'known' | 'forgotten' | 'full' | 'shape' | 'stale';
+  | 'quote' | 'id' | 'text' | 'long' | 'secret' | 'known' | 'forgotten' | 'full' | 'shape' | 'stale'
+  | 'date';
 
 /** Why one change was not undone. `full`: there is no room to bring a removed note back. */
 export type UndoRefusalCode = 'changed' | 'gone' | 'full';
@@ -8,11 +9,12 @@ export type UndoRefusalCode = 'changed' | 'gone' | 'full';
 /**
  * Why an operation failed. `input` is a wrong argument. `state`: the stored record is damaged.
  * `newer`: it was written by a newer core; leave it as it is and take a core that fits.
- * `contract`: this wrapper does not work with this core.
+ * `contract`: this wrapper does not work with this core. `unsupported`: the core is too old for
+ * this call; nothing was changed.
  */
 export type ErrorCode =
   | 'state' | 'newer' | 'contract' | 'answer' | 'timeout' | 'aborted' | 'conflict' | 'store' | 'model'
-  | 'core' | 'input';
+  | 'core' | 'input' | 'unsupported';
 
 /** A change the person makes by hand throws with the reason it was refused. */
 export type MemoryErrorCode = ErrorCode | RefusalCode;
@@ -95,6 +97,26 @@ export interface UsedNote {
 export interface Person {
   id: string;
   name: string;
+}
+
+/** A note the app already has, for `notes.import`. */
+export interface ImportNote {
+  text: string;
+  group?: string | null;
+  person?: string | null;
+  /**
+   * When it was made, in milliseconds since 1970. Without it, or with 0, the date is not known and
+   * is now, as is a later one. Anything but a whole number from 0 is refused as `date`.
+   */
+  created?: number | null;
+}
+
+/** What became of one note of an import. */
+export interface ImportResult {
+  /** The new note, or the one that is there when the reason is `known`; else null. */
+  id: number | null;
+  /** Null for a note that was taken. */
+  reason: RefusalCode | null;
 }
 
 export interface Rules {
@@ -242,6 +264,11 @@ export interface UserMemory {
     list(): Promise<Note[]>;
     export(): Promise<State | null>;
     add(text: string, options?: { people?: Person[] }): Promise<{ changes: Change[] }>;
+    /**
+     * Moves in up to 200 notes the app already has, in one save and without the model. The results
+     * are in the order of the notes; a refused one does not stop the others. It may be repeated.
+     */
+    import(list: ImportNote[], options?: { people?: Person[] }): Promise<{ results: ImportResult[] }>;
     edit(id: number, text: string, group?: string): Promise<{ changes: Change[] }>;
     remove(id: number): Promise<{ changes: Change[] }>;
     clear(): Promise<void>;

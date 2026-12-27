@@ -200,6 +200,12 @@ mod tests {
                     .to_owned(),
             ),
             (
+                "import",
+                r#""notes":[{"text":"Любит мюзиклы","group":"taste","person":"u7","created":1500},
+                    {"text":"Читает стихи"}]"#
+                    .to_owned(),
+            ),
+            (
                 "edit",
                 r#""id":1,"text":"Любит вестерны","group":"taste""#.to_owned(),
             ),

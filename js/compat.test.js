@@ -53,11 +53,20 @@ async function ask(core, request) {
   return reply;
 }
 
+/** What a core from before 0.3.0 cannot do, but must read. */
+const IMPORT = {
+  do: 'import',
+  notes: [{ text: 'Любит джаз', group: 'taste', person: 'u7', created: NOW - 1_000_000 }],
+};
+
 /** The record after every step, as this core writes it. */
 async function recordsOf(core) {
   const replies = [];
   let state = null;
-  for (const [index, step] of STEPS.entries()) {
+  const imports = (await core.call({ do: 'import', notes: [] })).ok;
+  // Last before `clear`, so that the ids and numbers in the other steps stay.
+  const steps = imports ? STEPS.toSpliced(-1, 0, IMPORT) : STEPS;
+  for (const [index, step] of steps.entries()) {
     const now = NOW + index;
     const reply = await ask(core, { ...step, state, seen: state, now });
     assert.deepEqual(reply.refused ?? [], [], step.do);
@@ -106,6 +115,9 @@ test('the steps fill every field of a record', options, async () => {
   const log = records.flatMap(state => state.log);
   assert.deepEqual([...new Set(log.map(entry => entry.do))].sort(), ['add', 'remove', 'replace']);
   assert.ok(log.some(entry => entry.prev?.beforeFrom));
+  // And the core of now writes imported notes for the other to read.
+  const now = (await recordsOf(await load(currentPath))).flatMap(({ state }) => state.notes);
+  assert.ok(now.some(note => note.source === 'user' && note.message));
 });
 
 test('the core of now reads what the previous one wrote', options, async () => {
