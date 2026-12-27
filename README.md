@@ -5,6 +5,10 @@ Memory for the assistant inside your app or site.
 A person says "no horror, please" on Monday. On Friday the assistant already knows. The person can see every note,
 undo it, change it or switch memory off.
 
+[![The film about quipu-embed: a person in headphones before the screen of a film app, with a block of coloured squares, the memory, set into it](docs/film.webp)](https://github.com/limeflash/quipu-embed/releases/download/v0.2.0/quipu-embed-en.mp4)
+
+The film, 80 seconds: [English](https://github.com/limeflash/quipu-embed/releases/download/v0.2.0/quipu-embed-en.mp4), [Russian](https://github.com/limeflash/quipu-embed/releases/download/v0.2.0/quipu-embed-ru.mp4).
+
 > **Early version.** The API may change until 1.0; [CHANGELOG.md](CHANGELOG.md) says what changed.
 
 - **Your data stays yours.** Notes live in your database, the model is called with your key. The module has no server.
