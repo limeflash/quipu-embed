@@ -112,7 +112,8 @@ exception must not change:
 So 2000 is not clearly worse than the whole text. One run shows only large differences: the order of these rows means
 nothing, and even the reply as such makes no clear difference here. It took 1808 calls of models, the judges' included. It
 does not show how long real replies are or where in them the question stands, nor other models or languages than
-Russian. A question more than 2000 characters before the end is lost. A smaller number has nothing to defend it.
+Russian. A question more than 2000 characters before the end is lost. The smaller limits did not do worse here
+either; 2000 is taken because it loses such a question least often.
 
 The answer is
 `{"said":[…],"changes":[…]}`: the model first writes out everything the person said about themselves, then proposes
