@@ -70,14 +70,14 @@ func TestRecallNeverFailsForTheStoreOrTheCore(t *testing.T) {
 	wantCode(t, newFixture(t, withStore(store)).user.Recall(bg, "x").Err, quipuembed.CodeStore)
 
 	broken := newFixture(t, func(c *config) {
-		c.call = func(context.Context, []byte) ([]byte, error) { return nil, errDown }
+		c.call = fits(func(context.Context, []byte) ([]byte, error) { return nil, errDown })
 	})
 	wantCode(t, broken.user.Recall(bg, "x").Err, quipuembed.CodeCore)
 	// A refusal is not a failure of a recall.
 	refusing := newFixture(t, func(c *config) {
-		c.call = func(context.Context, []byte) ([]byte, error) {
+		c.call = fits(func(context.Context, []byte) ([]byte, error) {
 			return []byte(`{"ok":false,"error":"secret"}`), nil
-		}
+		})
 	})
 	wantCode(t, refusing.user.Recall(bg, "x").Err, quipuembed.CodeCore)
 }

@@ -117,6 +117,8 @@ async function purge(context, { limit = PURGE_LIMIT } = {}) {
   if (!Number.isSafeInteger(limit) || limit < 1) {
     throw badInput('limit must be a positive integer');
   }
+  // A core that does not fit is one error, not a failure of every record.
+  await context.invoke.version();
   let due;
   try {
     // One more than asked for, to tell whether anything is left.
@@ -161,6 +163,8 @@ export function createMemory(options) {
         return null;
       }
     },
+
+    version: () => context.invoke.version(),
 
     purge: options => purge(context, options),
 

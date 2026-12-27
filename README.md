@@ -73,6 +73,21 @@ go get github.com/limeflash/quipu-embed/go@<commit>
 To try it with no key and no database, build the core as above and run `go run ./example` in `go/`.
 The package `embedtest` has a store in memory and a scripted model for your own tests.
 
+## Update the core, and go back
+
+The core (`.wasm`) can be replaced apart from your program. It says what it is:
+
+```js
+const { version, contract, reads, writes } = await memory.version(); // Go: memory.Version(ctx)
+```
+
+- A core that does not fit the wrapper is the error `contract`. No note is given, changed or sent to the model by then.
+- A core may take over, or come back, when its `reads` has every record format saved so far: the `writes` of each core
+  that was in use.
+- A record that is newer than the core is the error `newer`. Leave it as it is and take a core that fits.
+
+The full promise is in [docs/DESIGN.md](docs/DESIGN.md#the-promise), what changed is in [CHANGELOG.md](CHANGELOG.md).
+
 How it works and why: [docs/DESIGN.md](docs/DESIGN.md). It grew out of [Quipu](https://github.com/limeflash/quipu),
 memory for coding agents.
 

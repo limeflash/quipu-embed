@@ -1,4 +1,5 @@
 // What the tests of the wrapper share.
+import { readFile } from 'node:fs/promises';
 import { fakeCore } from './fake-core.js';
 import { createMemory } from './index.js';
 import { memoryStore, scriptedModel } from './testing.js';
@@ -19,6 +20,21 @@ export function fixture({ script, ...options } = {}) {
   const model = options.model ?? scriptedModel(script);
   const memory = createMemory({ core: fakeCore(), now: () => clock.time, ...options, store, model });
   return { memory, store, model, clock, user: memory.forUser('reader') };
+}
+
+const built = new URL('../target/wasm32-unknown-unknown/release/quipu_embed.wasm', import.meta.url);
+
+/** The real core, or undefined when it is not built. `QUIPU_EMBED_WASM` names another one. */
+export async function realCore() {
+  const given = process.env.QUIPU_EMBED_WASM;
+  try {
+    return await readFile(given ?? built);
+  } catch (error) {
+    if (given || error.code !== 'ENOENT') {
+      throw error;
+    }
+    return undefined;
+  }
 }
 
 /** The saved record, or null. */

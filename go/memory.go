@@ -8,12 +8,13 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // Options make a Memory. Wasm, Store and Model are required.
 type Options struct {
-	Wasm  []byte // the quipu_embed.wasm of the same version as this package
+	Wasm  []byte // a core whose contract this package works with; see Memory.Version
 	Store Store
 	Model Model
 	Rules Rules
@@ -73,6 +74,7 @@ type Memory struct {
 	now        func() time.Time
 	background func(job func())
 	core       core
+	version    atomic.Pointer[CoreVersion] // nil until the core has said it
 }
 
 // Admin gives the statistics of the owner.
@@ -167,6 +169,10 @@ func (m *Memory) Purge(ctx context.Context, limit int) (PurgeResult, error) {
 	}
 	if limit == 0 {
 		limit = defaultPurge
+	}
+	// A core that does not fit is one error, not a failure of every record.
+	if _, err := m.Version(ctx); err != nil {
+		return result, err
 	}
 	// One more than asked for, to tell whether anything is left.
 	asked := limit

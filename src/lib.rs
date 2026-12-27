@@ -20,6 +20,10 @@ type Code = &'static str;
 /// What a successful reply holds besides `ok`.
 type Fields = Vec<(&'static str, Value)>;
 
+/// The agreement with the wrappers. It grows only when a core and a wrapper that have the same
+/// number could no longer work together: docs/DESIGN.md, "The promise".
+const CONTRACT: u64 = 1;
+
 thread_local! {
     static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -40,12 +44,25 @@ pub fn call(input: &str) -> String {
 fn run(raw: &str) -> Result<Fields, Code> {
     let input = json::parse(raw).ok_or("input")?;
     match state::string(&input, "do")? {
+        "version" => Ok(version()),
         "prepare" => ask::prepare(&input),
         "sort" => ask::sort(&input),
         "asks" => ask::asks(&input),
         "recall" => recall::recall(&input),
         operation => change::run(operation, &input),
     }
+}
+
+/// What this core is and what it understands. This reply stays the same in every contract, or a
+/// wrapper could not tell that a core does not fit it.
+fn version() -> Fields {
+    let reads = state::READS.iter().map(|&format| format.into());
+    vec![
+        ("version", env!("CARGO_PKG_VERSION").into()),
+        ("contract", CONTRACT.into()),
+        ("reads", Value::Arr(reads.collect())),
+        ("writes", state::WRITES.into()),
+    ]
 }
 
 /// A buffer of `len` bytes for the request. `qe_call` takes it back.
@@ -101,6 +118,17 @@ mod tests {
         assert_eq!(through_the_abi(request.as_bytes()), call(request));
         assert_eq!(through_the_abi(b""), r#"{"ok":false,"error":"input"}"#);
         assert_eq!(through_the_abi(&[0xff]), r#"{"ok":false,"error":"input"}"#);
+    }
+
+    #[test]
+    fn version_comes_from_the_manifest() {
+        assert_eq!(
+            call(r#"{"do":"version","state":{"v":999}}"#),
+            format!(
+                r#"{{"ok":true,"version":"{}","contract":1,"reads":[1],"writes":1}}"#,
+                env!("CARGO_PKG_VERSION")
+            )
+        );
     }
 
     #[test]
