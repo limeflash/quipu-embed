@@ -344,6 +344,26 @@ fn a_message_that_says_an_imported_note_is_still_heard_to_its_end() {
 }
 
 #[test]
+fn a_note_the_model_made_of_the_same_words_is_not_the_imported_one() {
+    // The message is the text of the import, the note says something else.
+    let mut memory = Memory::new();
+    let message = "Я люблю вестерны.";
+    let films = r#"{"do":"add","text":"Любит кино о ковбоях","quote":"люблю вестерны"}"#;
+    memory.learn(message, films);
+    assert_eq!(import(&mut memory, &[message]), ["2"]);
+    assert_eq!(memory.texts(), ["Любит кино о ковбоях", message]);
+
+    // The model replaced the imported note because of a message with the very same text.
+    let mut memory = Memory::new();
+    import(&mut memory, &[message]);
+    let cowboys =
+        r#"{"do":"replace","id":1,"text":"Любит кино о ковбоях","quote":"люблю вестерны"}"#;
+    memory.learn(message, cowboys);
+    assert_eq!(import(&mut memory, &[message]), ["forgotten"]);
+    assert_eq!(memory.texts(), ["Любит кино о ковбоях"]);
+}
+
+#[test]
 fn the_same_note_twice_in_one_import_is_taken_once() {
     let mut memory = Memory::new();
     let results = import(&mut memory, &["Любит ёлки", "любит елки!", "Любит ёлки"]);

@@ -214,7 +214,8 @@ It is recognised by its flattened text. What does not hold:
 
 - After `clear` or `forget` nothing is known of earlier notes, and a repeat brings them all back. An app that clears a
   memory must not repeat an import that began before.
-- `forgotten` keeps the last 200 fingerprints. When more than 200 others came after it, the note can come back.
+- `forgotten` keeps the last 200 fingerprints. When 200 others came after it, the note can come back.
+  They are also those of messages: a note with the very text of a message whose change was undone is `forgotten` too.
 - A note whose text the app changed between the calls is another note.
 - A note that was refused is judged anew. One refused as `known` because of a note the person wrote is taken when that
   note is gone by the time of the repeat.

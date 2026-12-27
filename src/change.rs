@@ -555,9 +555,11 @@ fn import_one(
     let at = import_date(item, now).map_err(refused)?;
     let text = note_text(draft.text, settings.limits.text).map_err(refused)?;
     // The text counts as the message the note came from: by it a repeat of the import knows the
-    // note, also after an edit, and knows that it was removed.
+    // note, also after an edit, and knows that it was removed. A note the model made of a message
+    // with this text may say something else.
     let key = fingerprint(&text);
-    if let Some(note) = state.notes.iter().find(|note| note.message == key) {
+    let taken = |note: &&Note| note.imported() && note.message == key;
+    if let Some(note) = state.notes.iter().find(taken) {
         return Err(("known", Some(note.id)));
     }
     if state.is_forgotten(&key) {

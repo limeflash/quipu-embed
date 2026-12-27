@@ -96,10 +96,14 @@ test('a date that JSON would lose is still refused', options, async () => {
     { text: 'дробь', created: 1.5 },
     { text: 'словами', created: '2020-01-01' },
     { text: 'не дата', created: new Date(NaN) },
+    { text: 'большое', created: 5n },
+    { text: 'знак', created: Symbol('x') },
+    { text: 'круг', created: list => list },
   ];
   const { results } = await user.notes.import(list);
   assert.deepEqual(results.map(result => result.reason), [
-    null, null, null, null, 'date', 'date', 'date', 'date', 'date', 'date', 'date',
+    null, null, null, null, 'date', 'date', 'date', 'date', 'date', 'date', 'date', 'date',
+    'date', 'date',
   ]);
   assert.deepEqual(await dated(user), [
     ['без даты', START], ['ноль', START], ['давно', 5], ['потом', START],
@@ -107,6 +111,16 @@ test('a date that JSON would lose is still refused', options, async () => {
   // The list of the app is as it was.
   assert.ok(Number.isNaN(list[4].created));
   assert.equal(list[5].created, Infinity);
+});
+
+test('what JSON cannot write refuses its note and no other', options, async () => {
+  const { user } = real();
+  const circle = {};
+  circle.text = circle;
+  const { results } = await user.notes.import([
+    5n, circle, { text: 'Кино', group: 5n }, { text: 'Кино', person: circle }, { text: 'Кот', circle },
+  ]);
+  assert.deepEqual(results.map(result => result.reason), ['shape', 'shape', 'shape', 'shape', null]);
 });
 
 test('nothing is saved when nothing is taken, and an empty list reads nothing', options, async () => {
