@@ -7,14 +7,15 @@ should know. A change to this document comes before the code that follows it.
 ## Shape
 
 ```
-app ── js/ (wrapper: storage, model call, retries, statistics) ── core (Rust, WebAssembly, no input or output)
+app ── js/ or go/ (wrapper: storage, model call, retries, statistics) ── core (Rust, WebAssembly, no input or output)
 ```
 
 - **The core is a pure function**: JSON in, JSON out. No clock, no network, no storage, no state between calls.
   Every rule about notes lives here, so wrappers for different languages cannot disagree.
 - **The wrapper** does what needs the outside world.
 - **One record per person** (`state` below), stored by the app, encrypted by the app if it wishes.
-- No dependencies: the core uses `std` only, the wrapper uses the platform only.
+- No dependencies: the core uses `std` only, the JavaScript wrapper uses the platform only. The Go wrapper has one,
+  explained in its section.
 
 ## State
 
@@ -184,6 +185,68 @@ await memory.admin.stats({ from, to, by: "month" });
 - Statistics never delay or break an answer: writes go to `waitUntil` when given, otherwise they are awaited and their
   failure is ignored.
 
+## Wrapper (Go)
+
+A module of its own in `go/` (`github.com/limeflash/quipu-embed/go`, package `quipuembed`), for a server that is one
+Go program. It does what the JavaScript wrapper does, with the same names, codes, limits and counters; everything in the
+section above holds unless this one says otherwise.
+
+```go
+memory, err := quipuembed.New(quipuembed.Options{Wasm: wasm, Store: store, Model: model, Rules: rules})
+defer memory.Close()
+m, err := memory.ForUser(userID)                          // an empty id is an error
+recalled := m.Recall(ctx, message)                        // Block, Used, Total, Err
+learned := m.Learn(ctx, quipuembed.LearnInput{Message: message, Before: before, From: conversationID, People: people})
+result, err := m.Undo(ctx, numbers)                       // Undone, Refused
+notes, err := m.Notes.List(ctx)                           // Add, Edit, Remove, Clear, Export
+changes, err := m.Drop(ctx, []string{conversationID})
+on, err := m.Enabled(ctx)
+err = m.SetEnabled(ctx, false, quipuembed.EnabledOptions{Clear: true})
+stats, err := m.Stats(ctx, quipuembed.Period{From: from, To: to, By: quipuembed.ByDay})
+err = m.Forget(ctx)
+owner, err := memory.Admin.Stats(ctx, period)
+asked := memory.Asks(ctx, message)
+purged, err := memory.Purge(ctx, limit)                   // 0: 100 records
+```
+
+**One dependency: [wazero](https://github.com/tetratelabs/wazero).** Go has no WebAssembly in its standard library.
+wazero is written in Go, so the app still builds without cgo into one static file; it brings only `golang.org/x/sys`.
+The other ways are worse: a second copy of the rules in Go would drift from the core, and other runtimes need cgo or a
+second process. The core and the JavaScript wrapper stay without dependencies.
+
+- **Errors.** `Recall` and `Learn` give one value, so that an app cannot fail an answer by passing an error on: the
+  reason is in `Err`. Everything else returns an error. Each is an `*Error` with a `Code`; `CodeOf(err)` reads it. It
+  wraps what the store or the model returned, for the app's own log. The wrapper never puts a note, a message or an answer in it.
+- **Context.** Every call takes one. Cancelled: `aborted`. Out of time, by our limit or by the caller's deadline:
+  `timeout`. `Limits.Learn` and `Limits.Recall` are durations. The store and the model get a context that carries the
+  caller's values and ends in time; `Recall` and `Learn` return on time even when they ignore it, and what they leave
+  behind starts no write after that. A `Save` that had already begun is the store's to stop: one that ignores its context may
+  still commit after the caller was told `timeout`.
+- **The model** also gets the id of the person, so that an app can charge the call to the right budget.
+- **Revisions** are `int64`, zero for "no record". A store must not give a record made again a revision that an earlier
+  one had: a random number for every save is enough.
+- **After the answer.** Counters and cleaning run in `Options.Background` when it is given (an app starts a goroutine it
+  waits for before it closes the database), otherwise before the call returns. They do not stop when the caller's context
+  is cancelled, and are given five seconds. Without `Background`, a store whose `Count` ignores its context can hold the
+  answer up, which no limit prevents.
+- **Time zone** is a `*time.Location`, UTC by default: a server may know only an offset, and a static program may have no
+  zone database.
+- **`Notes.Add` can go without the model** (`AddOptions.NoModel`), for notes moved from elsewhere and for an assistant
+  that saves a note with a tool. The note gets the fallback group. JavaScript has no such option yet.
+- **The core.** Bytes of the `.wasm` come from the app, are compiled on the first call and kept until `Close`. A compile
+  that failed is tried again on the next call. An instance serves one call at a time, so there are up to four, made when needed; a caller waiting for one
+  can be cancelled. An instance has at most 64 MiB. After a trap, a pointer outside the memory or a reply that is not a
+  JSON object, the instance is thrown away and the call is `core`. A call that has begun is not interrupted: the check
+  wazero needs for that makes every call three to five times slower.
+- A panic in the app's store or model becomes `store` or `model`: they run in goroutines the app cannot guard.
+- **Statistics as JSON** keep the names of JavaScript, with two differences: failures are in `failed` by code
+  (`{"failed":{"model":1}}`) instead of `failed_model`, and `people` is left out when it is zero.
+- `quipuembed/embedtest` is the store in memory and the scripted model.
+
+**Projects are kept apart** by the store: a `Memory` knows one store, and nothing is shared between two of them. An app
+that keeps several projects in one database gives each its own store value, bound to the project, or puts the project into
+the id of the person. The core keeps nothing between calls.
+
 ## Statistics
 
 One row of counters per person and day, in the time zone given to `createMemory`. **Never any text.** Counters:
@@ -199,8 +262,8 @@ in totals, previous and every point, and `rates: {withMemory, undone, failed}` (
 ## Trying it without a model
 
 `quipu-embed/testing` gives a store in memory and a scripted model, so screens and servers can be built against the real
-rules with no key and no network.
+rules with no key and no network. For Go it is the package `embedtest`.
 
 ## Not here yet
 
-Search by meaning, expiry of notes, a wrapper for Go, moving notes from another memory.
+Search by meaning, expiry of notes, moving notes from another memory.

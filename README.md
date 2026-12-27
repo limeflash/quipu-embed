@@ -12,7 +12,7 @@ undo it, change it or switch memory off.
 - **Checked by code.** The model only proposes. A note without a real quote from the person's message is refused; so is
   anything that looks like a password.
 - **Statistics without text.** Ready numbers for the person and for the owner of the app.
-- **Small.** One WebAssembly file and a thin wrapper, no dependencies.
+- **Small.** One WebAssembly file and a thin wrapper for JavaScript, with no dependencies, or for Go, with one.
 
 ## Use
 
@@ -42,6 +42,36 @@ node js/example.mjs
 ```
 
 There is no package yet: build the `.wasm` from source and put it beside the files in `js/`.
+
+## Use from Go
+
+```go
+import quipuembed "github.com/limeflash/quipu-embed/go"
+
+memory, err := quipuembed.New(quipuembed.Options{Wasm: wasm, Store: store, Model: model, Rules: rules})
+mine, err := memory.ForUser(userID)
+
+// Before the answer: what the assistant should know. It never fails the answer; the reason is in recalled.Err.
+recalled := mine.Recall(ctx, message)
+
+// Beside the answer: what is worth remembering.
+learned := mine.Learn(ctx, quipuembed.LearnInput{Message: message, Before: before, From: conversationID})
+
+// "Undo" under the answer.
+result, err := mine.Undo(ctx, numbers)
+```
+
+`Store` is an interface of six methods over your database, `Model` one function. The program stays a single static file
+without cgo: the core runs in [wazero](https://github.com/tetratelabs/wazero), the only dependency. It needs Go 1.25.
+
+There is no tagged version yet, so take a commit, and build the `.wasm` from the same one to embed into your program:
+
+```sh
+go get github.com/limeflash/quipu-embed/go@<commit>
+```
+
+To try it with no key and no database, build the core as above and run `go run ./example` in `go/`.
+The package `embedtest` has a store in memory and a scripted model for your own tests.
 
 How it works and why: [docs/DESIGN.md](docs/DESIGN.md). It grew out of [Quipu](https://github.com/limeflash/quipu),
 memory for coding agents.
