@@ -45,8 +45,8 @@ app ── js/ or go/ (wrapper: storage, model call, retries, statistics) ──
 - `message` is the fingerprint of the message a change came from: 64-bit FNV-1a in hex over its flattened text.
 - `forgotten` holds fingerprints (the last 200) of messages whose note the person undid or removed. The same message
   sent again cannot bring the note back; the same thought in a new message can.
-- An empty or missing state is `{"v":1,"on":true,"epoch":1,"next":1,"nextChange":1,"notes":[],"log":[],"forgotten":[]}`. A damaged state is the
-  error `state`, one that is newer than the core is `newer`: neither is ever silently replaced by an empty one or
+- An empty or missing state is `{"v":1,"on":true,"epoch":1,"next":1,"nextChange":1,"notes":[],"log":[],"forgotten":[]}`.
+  A damaged state is the error `state`, one that is newer than the core is `newer`: neither is ever silently replaced by an empty one or
   written over. What is newer is said in Versions below.
 
 ## Core calls
@@ -254,11 +254,12 @@ the id of the person. The core keeps nothing between calls.
 
 ## Versions
 
-An app may replace the core (`.wasm`) apart from its own program, and go back to the earlier one, without losing notes.
+An app may replace the core (`.wasm`) apart from its own program, and go back to the earlier one, without losing
+notes.
 
-**One version number** for the core and both wrappers: `Cargo.toml`, `js/package.json`, `Version` in the Go package and the
-first heading of `CHANGELOG.md` say the same, and CI checks it. A release is the tag `vX.Y.Z`. Go looks for a module in
-a folder under a tag of its own, so the same commit also gets `go/vX.Y.Z`.
+**One version number** for the core and both wrappers: `Cargo.toml`, `js/package.json`, `Version` in the Go package
+and the first heading of `CHANGELOG.md` say the same, and CI checks it. A release is the tag `vX.Y.Z`. Go looks for a
+module in a folder under a tag of its own, so the same commit also gets `go/vX.Y.Z`.
 
 **The call `version`** needs no state:
 
@@ -266,66 +267,72 @@ a folder under a tag of its own, so the same commit also gets `go/vX.Y.Z`.
 {"ok":true,"version":"0.2.0","contract":1,"reads":[1],"writes":1}
 ```
 
-`contract` is the number of the agreement between a core and a wrapper: the calls, their arguments and replies, and the
-parts of a record a wrapper looks at (`on`, `notes`, `log`). `reads` are the record formats (`v`) this core reads, `writes` the one it writes.
+`contract` is the number of the agreement between a core and a wrapper: the calls, their arguments and replies, and
+the parts of a record a wrapper looks at (`on`, `notes`, `log`). `reads` are the record formats (`v`) this core reads,
+`writes` the one it writes.
 
-**Before its first use of a core a wrapper asks for this**, and refuses a core whose contract it does not name with the error
-`contract`, before a note is given, changed or sent to the model. This version names 0 and 1. A core from before 0.2.0 does not know the call and
-answers `input`: that is contract 0, with no version (null, in Go an empty string), and it reads and writes format 1. The wrapper works with it.
-An answer that is neither is the error `core`.
+**Before its first use of a core a wrapper asks for this**, and refuses a core whose contract it does not name with
+the error `contract`, before a note is given, changed or sent to the model. This version names 0 and 1. A core from
+before 0.2.0 does not know the call and answers `input`: that is contract 0, with no version (null, in Go an empty
+string), and it reads and writes format 1. The wrapper works with it. An answer that is neither is the error `core`.
 
 ### The promise
 
-1. A wrapper works with every core whose contract number it names. With the same number any core works with any wrapper,
-   whichever of them is newer.
-2. The contract number grows only with a change that breaks this. A new call, a new optional argument, a new field in a
-   reply and a new error code do not: a wrapper ignores a field it does not know, gives a code it does not know as
+1. A wrapper works with every core whose contract number it names. With the same number any core works with any
+   wrapper, whichever of them is newer.
+2. The contract number grows only with a change that breaks this. A new call, a new optional argument, a new field in
+   a reply and a new error code do not: a wrapper ignores a field it does not know, gives a code it does not know as
    `core`, and does without a call that an older core lacks.
 3. A core reads every record format that an earlier release wrote.
-4. A core never drops what it does not know. A record that is newer than the core is the error `newer`, and no call gives
-   a state for it, so there is nothing to write over it with.
-5. A core writes a new format only when the release before it already reads that format. So an app can always go back one
-   release, also after records were saved.
+4. A core never drops what it does not know. A record that is newer than the core is the error `newer`, and no call
+   gives a state for it, so there is nothing to write over it with.
+5. A core writes a new format only when the release before it already reads that format. So the records never stand in
+   the way of going back one release.
 6. The call `version`, its four fields and the three functions of the ABI stay the same in every contract.
 7. A patch release (the last number) changes neither the contract nor the format it writes. The changelog names every
    release that does.
 
-The wrappers from before 0.2.0 ask nothing. They work with cores of contract 1 and call the error `newer` `core`; they must not be given a core of a later contract.
+The wrappers from before 0.2.0 ask nothing. They work with cores of contract 1 and call the error `newer` `core`; they
+must not be given a core of a later contract.
 
 ### Record formats
 
-The number is `v`. **Format 1 is closed**: it has exactly the fields shown in State. A new field, a new value of `do` or
-`source`, or a new meaning of an old field gets a new number, always. Cores from before 0.2.0 are the reason: they refuse another `v`, but
-lose an unknown field inside format 1 in silence.
+The number is `v`. **Format 1 is closed**: it has exactly the fields shown in State. A new field, a new value of `do`
+or `source`, or a new meaning of an old field gets a new number, always. Cores from before 0.2.0 are the reason: they
+refuse another `v`, but lose an unknown field inside format 1 in silence.
 
-- `newer`: `v` is a whole number above all that the core reads, or a record of a format it reads has a field it does not know: in the
-  record itself, in a note, in a log entry or in its `prev`. This is said even when something else is wrong as well. The app leaves the record
-  as it is and takes a core that fits.
+- `newer`: `v` is a whole number above all that the core reads, or a record of a format it reads has a field it does
+  not know: in the record itself, in a note, in a log entry or in its `prev`. This is said even when something else is
+  wrong as well. The app leaves the record as it is and takes a core that fits.
 - `state`: the record is damaged in any other way.
 
 ### Replacing the core
 
 1. Make a second memory with the new file and ask for its version. `contract`: this core needs another wrapper.
-2. Its `reads` must have the format of every record in the store, that is the `writes` of every core that has saved there.
-3. The same two steps decide about going back. A core with contract 0 must not come back once a core that writes another
-   format than 1 has saved a record: it would call those records damaged (`state`). It would leave them as they are, but the person has no
-   memory until a core that fits returns.
+2. Its `reads` must have the format of every record in the store, that is the `writes` of every core that has saved
+   there.
+3. The same two steps decide about going back. A core with contract 0 must not come back once a core that writes
+   another format than 1 has saved a record: it would call those records damaged (`state`). It would leave them as
+   they are, but the person has no memory until a core that fits returns.
 
 ### Releases
 
-A tag `vX.Y.Z` starts a workflow that runs all checks, compares the tag and `go/vX.Y.Z` with the version in the files, and attaches the
-`.wasm` that was tested, with its SHA-256. Both tags are pushed together, and never moved: Go keeps the first content it saw.
+A tag `vX.Y.Z` starts a workflow that runs all checks, compares the tag and `go/vX.Y.Z` with the version in the files,
+and attaches the `.wasm` that was tested, with its SHA-256. Both tags are pushed together, and never moved: Go keeps
+the first content it saw.
 
-CI also builds the core of the previous release and checks both ways: what one core wrote the other reads with the same contents,
-the wrappers of now run their tests with the core of then, and the wrappers of then with the core of now.
+CI also builds the core of the previous release and checks both ways: what one core wrote the other reads with the
+same contents, the wrappers of now run their tests with the core of then, and the wrappers of then with the core of
+now.
 
-**The same bytes again.** The released core is built on Linux by the compiler that `rust-toolchain.toml` names. The same commit gives the same
-bytes on Linux and macOS, in any folder, and CI compares them. Two things change them, both only the names of source files kept for
-panic messages:
+**The same bytes again.** The released core is built on Linux by the compiler that `rust-toolchain.toml` names. The
+same commit gives the same bytes on Linux and macOS, in any folder, and CI compares them. Two things change them, both
+only the names of source files kept for panic messages:
 
 - Windows writes `src\state.rs` for `src/state.rs`. A core built there works the same and has another SHA-256.
-- With the component `rust-src` installed the compiler writes the full path of its own folder, which often has the name of the user
-  in it. Compare, and hand out, only cores built without it (`rustup component list --installed` shows it), or take the released file.
+- With the component `rust-src` installed the compiler writes the full path of its own folder, which often has the
+  name of the user in it. Compare, and hand out, only cores built without it (`rustup component list --installed`
+  shows it), or take the released file.
 
 ## Statistics
 
