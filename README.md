@@ -5,7 +5,7 @@ Memory for the assistant inside your app or site.
 A person says "no horror, please" on Monday. On Friday the assistant already knows. The person can see every note,
 undo it, change it or switch memory off.
 
-[![The film about quipu-embed: a person in headphones before the screen of a film app, with a block of coloured squares, the memory, set into it](docs/film.webp)](https://github.com/limeflash/quipu-embed/releases/download/v0.2.0/quipu-embed-en.mp4)
+https://github.com/user-attachments/assets/c8203018-7214-4085-b3e2-57fa9ed777c0
 
 The film, 80 seconds: [English](https://github.com/limeflash/quipu-embed/releases/download/v0.2.0/quipu-embed-en.mp4), [Russian](https://github.com/limeflash/quipu-embed/releases/download/v0.2.0/quipu-embed-ru.mp4).
 
