@@ -62,7 +62,9 @@ test('the version of the real core is that of the package', options, async () =>
   const found = await memory.version();
   const { version } = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
   const expected = { version, contract: 1, reads: [1], writes: 1 };
-  assert.deepEqual(found, found.contract === 0 ? BEFORE_VERSIONS : expected);
+  // Only scripts/compat.sh names another core; the one built here must say what it is.
+  const old = process.env.QUIPU_EMBED_WASM && found.contract === 0;
+  assert.deepEqual(found, old ? BEFORE_VERSIONS : expected);
 });
 
 test('the core is asked once, and again after a failure', async () => {

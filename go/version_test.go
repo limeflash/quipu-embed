@@ -3,6 +3,7 @@ package quipuembed_test
 
 import (
 	"context"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -72,7 +73,8 @@ func TestTheVersionOfTheCore(t *testing.T) {
 	f := newFixture(t)
 	got := must(f.memory.Version(bg))(t)
 	want := quipuembed.CoreVersion{Version: quipuembed.Version, Contract: 1, Reads: []int{1}, Writes: 1}
-	if got.Contract == 0 {
+	// Only scripts/compat.sh names another core; the one built here must say what it is.
+	if os.Getenv("QUIPU_EMBED_WASM") != "" && got.Contract == 0 {
 		want = beforeVersions
 	}
 	if !reflect.DeepEqual(got, want) {

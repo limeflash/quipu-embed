@@ -185,7 +185,8 @@ await memory.admin.stats({ from, to, by: "month" });
   in `failed`; `due` should give the oldest first.
 - Memory switched off: `learn` does not call the model.
 - `await memory.version()` gives `{version, contract, reads, writes}` of the core. Before its first use the core is asked
-  this once; one that does not fit is the error `contract` from every call that needs the core. See Versions.
+  this once; one that does not fit is the error `contract` from every call that needs the core, only `asks` says nothing
+  as with any failure. See Versions.
 - Statistics never delay or break an answer: writes go to `waitUntil` when given, otherwise they are awaited and their
   failure is ignored.
 
@@ -284,11 +285,11 @@ string), and it reads and writes format 1. The wrapper works with it. An answer 
    a reply and a new error code do not: a wrapper ignores a field it does not know, gives a code it does not know as
    `core`, and does without a call that an older core lacks.
 3. A core reads every record format that an earlier release wrote.
-4. A core never drops what it does not know. A record that is newer than the core is the error `newer`, and no call
+4. From 0.2.0 on a core never drops what it does not know. A record that is newer than the core is the error `newer`, and no call
    gives a state for it, so there is nothing to write over it with.
 5. A core writes a new format only when the release before it already reads that format. So the records never stand in
    the way of going back one release.
-6. The call `version`, its four fields and the three functions of the ABI stay the same in every contract.
+6. The call `version`, its four fields and the three functions of the ABI stay the same in every contract from 1 on.
 7. A patch release (the last number) changes neither the contract nor the format it writes. The changelog names every
    release that does.
 
@@ -302,8 +303,8 @@ or `source`, or a new meaning of an old field gets a new number, always. Cores f
 refuse another `v`, but lose an unknown field inside format 1 in silence.
 
 - `newer`: `v` is a whole number above all that the core reads, or a record of a format it reads has a field it does
-  not know: in the record itself, in a note, in a log entry or in its `prev`. This is said even when something else is
-  wrong as well. The app leaves the record as it is and takes a core that fits.
+  not know: in the record itself, in a note, in a log entry or in its `prev`. This is said even when something else in
+  the record is wrong as well. The app leaves the record as it is and takes a core that fits.
 - `state`: the record is damaged in any other way.
 
 ### Replacing the core

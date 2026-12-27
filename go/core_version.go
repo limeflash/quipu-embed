@@ -28,6 +28,7 @@ type CoreVersion struct {
 var plainVersion = regexp.MustCompile(`^[0-9.]+$`)
 
 // Version tells what the core is. A core this package does not work with is the error CodeContract.
+// Once known, the answer needs no call of the core: it comes also when ctx is done and after Close.
 func (m *Memory) Version(ctx context.Context) (CoreVersion, error) {
 	known := m.version.Load()
 	if known == nil {
