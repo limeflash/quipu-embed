@@ -145,7 +145,7 @@ type RecallResult struct {
 // LearnInput is one message of a person.
 type LearnInput struct {
 	Message string
-	Before  string // the previous reply of the assistant
+	Before  string // the previous reply of the assistant, whole: the core uses its last 2000 characters
 	From    string // the app's id of the conversation
 	People  []Person
 }
@@ -166,8 +166,11 @@ type UndoResult struct {
 
 // AddOptions are the choices of Notes.Add.
 type AddOptions struct {
-	People  []Person
-	NoModel bool // do not ask the model for the group and the person
+	People []Person
+	// NoModel: do not ask the model for the group and the person. The note is written by hand all the
+	// same, so adding the text of a removed note again brings it back, as a new note. To move in
+	// notes the app already has, use Import, which may be repeated.
+	NoModel bool
 }
 
 // ImportNote is a note the app already has.
