@@ -60,7 +60,7 @@ Common input: `state`, `now` (ms), `limits` (`notes` 200, `text` 400 characters,
 
 | `do` | Also takes | Gives |
 |---|---|---|
-| `prepare` | `message`, `before` (the assistant's previous reply, may be empty), `rules`, `people` | `system`, `user`: the request to the model; `asked`: `"remember"`, `"forget"` or null |
+| `prepare` | `message`, `before` (the assistant's previous reply, may be empty; its last 2000 characters count), `rules`, `people` | `system`, `user`: the request to the model; `asked`: `"remember"`, `"forget"` or null |
 | `apply` | `message`, `answer` (the model's text), `seen` (the state `prepare` was given), `rules`, `people`, `from` | `state`, `changes`, `refused`, `asked` |
 | `recall` | `message` | `block`, `used` (`[{id, text}]`), `total`, `stale` |
 | `sort` | `text`, `rules`, `people` | `system`, `user`: asks the model for the group and the person of a note written by hand |
@@ -89,7 +89,32 @@ One message at a time, with the assistant's reply before it as context, and the 
 `limits.block`, all of them are sent; otherwise those chosen as in Recall below, by the words of the message and of the
 reply before it, so that a short "no, not any more" still finds the note it is about. Past that limit a request stops
 growing with the memory. A note that was left out cannot be replaced from that message, and a repeat of it is caught only when the
-text is the same. The answer is
+text is the same.
+
+Of the reply before it only the last 2000 characters are used, for choosing the notes and in the request. The core cuts
+it, between characters, so an app gives the whole reply. The end stays, because a reply usually ends with the question
+that a short "yes" or "no" answers. `message` is not cut. A core before 0.3.0 does not cut.
+
+The number was measured on 20 made-up people with 240 messages, once for each row. The replies there are short, so
+they were lengthened to about 8000 characters with other replies, and the real one ended 0, 750, 1500 or 3000
+characters before the end. How many of 54 changed habits the memory had right at the end, and of 15 habits that a single
+exception must not change:
+
+| The model was given | Changes | Kept |
+|---|---|---|
+| the short reply as it was | 43 | 12 |
+| the whole long text | 43 | 10 |
+| its last 2000 characters | 46 | 11 |
+| its last 1000 | 45 | 11 |
+| its last 500 | 44 | 12 |
+| no reply | 40 | 11 |
+
+So 2000 is not clearly worse than the whole text. One run shows only large differences: the order of these rows means
+nothing, and even the reply as such makes no clear difference here. It took 1808 calls of models, the judges' included. It
+does not show how long real replies are or where in them the question stands, nor other models or languages than
+Russian. A question more than 2000 characters before the end is lost. A smaller number has nothing to defend it.
+
+The answer is
 `{"said":[…],"changes":[…]}`: the model first writes out everything the person said about themselves, then proposes
 changes. Without that first step it answers "nothing new" to facts said in passing (measured: 80% against 88% of
 answers used an earlier fact). Notes are written in the language of the person.

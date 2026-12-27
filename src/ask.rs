@@ -11,6 +11,16 @@ use crate::{
 const DEFAULT_REMEMBER: &str =
     "tastes, habits, people they do things with, their rules and ways of working";
 
+/// How much of the assistant's previous reply is used, in characters: its end, where the question
+/// stands that a short answer is to. Measured: docs/DESIGN.md, "What the model is asked".
+const BEFORE_CAP: usize = 2000;
+
+/// The last characters of a text, at most so many.
+fn tail(text: &str, limit: usize) -> &str {
+    let start = text.char_indices().rev().take(limit).last();
+    start.map_or("", |(at, _)| &text[at..])
+}
+
 /// The system text of `apply`. A change to it is measured before it is merged.
 fn instructions(settings: &Settings, message: &Message) -> String {
     let rules = &settings.rules;
@@ -116,7 +126,7 @@ pub fn prepare(input: &Value) -> Result<Fields, Code> {
     let state = State::parse(input.get("state"))?;
     let settings = Settings::parse(input)?;
     let message = string(input, "message")?;
-    let before = optional_string(input, "before")?;
+    let before = tail(optional_string(input, "before")?, BEFORE_CAP);
     let read = Message::new(message);
 
     // The reply before it tells what a short "no, not any more" is about.
@@ -163,7 +173,7 @@ pub fn asks(input: &Value) -> Result<Fields, Code> {
 mod tests {
     use crate::{
         json::{self, Value},
-        testing::{Memory, error},
+        testing::{Memory, error, quoted},
     };
 
     fn text<'a>(reply: &'a Value, key: &str) -> &'a str {
@@ -208,6 +218,46 @@ mod tests {
             "{user}"
         );
         assert!(!user.contains("кота"), "{user}");
+    }
+
+    #[test]
+    fn of_the_reply_before_only_the_end_is_used() {
+        let mut memory = Memory::new();
+        let mut given = |before: &str| {
+            let fields = format!(r#""message":"Да","before":{}"#, quoted(before));
+            let reply = memory.call("prepare", &fields);
+            let user = text(&reply, "user");
+            let start = user.find("<assistant>\n").unwrap() + "<assistant>\n".len();
+            user[start..user.find("\n</assistant>").unwrap()].to_owned()
+        };
+        // One, two, three and four bytes each.
+        for letter in ["a", "ж", "€", "🎬"] {
+            let end = letter.repeat(1999) + "?";
+            assert_eq!(given(&end), end);
+            assert_eq!(given(&format!("Я{end}")), end);
+            assert_eq!(given(&format!("{}{end}", "Начало. ".repeat(5000))), end);
+        }
+        assert_eq!(given(""), "");
+        // What becomes longer in bytes on the way does not change the count.
+        assert_eq!(given(&"<".repeat(2001)), "‹".repeat(2000));
+    }
+
+    #[test]
+    fn what_was_cut_off_chooses_no_notes() {
+        let mut memory = Memory::new();
+        for text in ["Любит детективы", "Держит кота", "Читает стихи"]
+        {
+            memory.add(text);
+            memory.now += 1;
+        }
+        memory.settings = r#""limits":{"block":80}"#.to_owned();
+        for (rest, found) in [(1990, true), (2000, false)] {
+            let before = format!("Включить детектив{}", " ".repeat(rest));
+            let fields = format!(r#""message":"Больше нет","before":{}"#, quoted(&before));
+            let reply = memory.call("prepare", &fields);
+            let user = text(&reply, "user");
+            assert_eq!(user.contains("[1] Любит детективы"), found, "{user}");
+        }
     }
 
     #[test]

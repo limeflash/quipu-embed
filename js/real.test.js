@@ -54,6 +54,24 @@ test('notes by hand, the fallback group and refusals', options, async () => {
   assert.deepEqual(await user.notes.list(), []);
 });
 
+const named = Boolean(process.env.QUIPU_EMBED_WASM);
+const cuts = { skip: options.skip || (named && 'an earlier core uses all of it') };
+
+test('of the reply before, the model gets the last 2000 characters', cuts, async () => {
+  const { user, model } = real();
+  const end = `${'ё'.repeat(1980)} Включить детектив?`.slice(-1999);
+  await user.learn({ message: 'Да', before: `Начало.${'🎬'.repeat(5000)}${end}` });
+  assert.ok(model.requests[0].user.includes(`<assistant>\n🎬${end}\n</assistant>`));
+});
+
+test('a removed note written by hand again is back', options, async () => {
+  const { user } = real();
+  const { changes } = await user.notes.add('Любит вестерны');
+  await user.notes.remove(changes[0].id);
+  await user.notes.add('Любит вестерны');
+  assert.deepEqual((await user.notes.list()).map(note => note.id), [2]);
+});
+
 test('what began before a clear is not written', options, async () => {
   let clear;
   const script = async () => {

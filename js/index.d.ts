@@ -194,7 +194,7 @@ export interface RecallResult {
 
 export interface LearnOptions {
   message: string;
-  /** The assistant's previous reply. */
+  /** The assistant's previous reply, whole: the core uses its last 2000 characters. */
   before?: string;
   /** The app's id of the conversation. */
   from?: string;
@@ -263,6 +263,7 @@ export interface UserMemory {
   notes: {
     list(): Promise<Note[]>;
     export(): Promise<State | null>;
+    /** Writes a note by hand. The text of a removed note brings it back, as a new note. */
     add(text: string, options?: { people?: Person[] }): Promise<{ changes: Change[] }>;
     /**
      * Moves in up to 200 notes the app already has, in one save and without the model. The results

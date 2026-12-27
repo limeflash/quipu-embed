@@ -11,6 +11,9 @@ Contract 1. Reads and writes record format 1, as before.
   `notes.import(list)`, in Go `Notes.Import(ctx, list, options)`. It may be repeated: docs/DESIGN.md, "Import".
 - New reason of a refusal: `date`. New error: `unsupported`, when the core is older than 0.3.0 and has no import.
 - No new counter.
+- Of the assistant's previous reply (`before`) the core uses the last 2000 characters. It used to send all of it to the
+  model. An app that cuts the reply itself need not.
+- The description of `NoModel` in Go says that adding a removed note again brings it back.
 
 ## 0.2.0
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -160,6 +161,31 @@ func TestAddWithoutTheModel(t *testing.T) {
 	}
 	_, err := f.user.Notes.Add(bg, "password abc123", quipuembed.AddOptions{NoModel: true})
 	wantCode(t, err, quipuembed.CodeSecret)
+}
+
+// As the description of NoModel says; an import would not bring it back.
+func TestARemovedNoteAddedAgainIsBack(t *testing.T) {
+	f := newFixture(t)
+	first := addByHand(t, f.user, "Любит вестерны")[0]
+	must(f.user.Notes.Remove(bg, first.ID))(t)
+	again := addByHand(t, f.user, "Любит вестерны")[0]
+	if again.ID == first.ID || len(texts(t, f.user)) != 1 {
+		t.Fatalf("first %+v, again %+v", first, again)
+	}
+}
+
+func TestTheModelGetsTheEndOfALongReplyBefore(t *testing.T) {
+	if os.Getenv("QUIPU_EMBED_WASM") != "" {
+		t.Skip("an earlier core uses all of it")
+	}
+	f := newFixture(t, withScript(answer()))
+	end := strings.Repeat("ё", 1981) + "Включить детектив?"
+	f.user.Learn(bg, quipuembed.LearnInput{
+		Message: "Да", Before: "Начало." + strings.Repeat("🎬", 5000) + end,
+	})
+	if user := f.model.Requests()[0].User; !strings.Contains(user, "<assistant>\n🎬"+end+"\n</assistant>") {
+		t.Fatalf("the request has %d bytes", len(user))
+	}
 }
 
 func TestAddGoesOnWhenTheModelFailsOrIsSlow(t *testing.T) {
