@@ -5,7 +5,7 @@ Memory for the assistant inside your app or site.
 A person says "no horror, please" on Monday. On Friday the assistant already knows. The person can see every note,
 undo it, change it or switch memory off.
 
-> **Early version.** The API will change without notice until 1.0.
+> **Early version.** The API may change until 1.0; [CHANGELOG.md](CHANGELOG.md) says what changed.
 
 - **Your data stays yours.** Notes live in your database, the model is called with your key. The module has no server.
 - **Notes, not a blob.** Every note is separate, has the words it came from, and can be undone.
@@ -41,7 +41,8 @@ cargo build --release --target wasm32-unknown-unknown
 node js/example.mjs
 ```
 
-There is no package yet: build the `.wasm` from source and put it beside the files in `js/`.
+There is no npm package yet. Take `quipu_embed.wasm` from a [release](https://github.com/limeflash/quipu-embed/releases), which
+also has its SHA-256, and put it beside the files of `js/` from the same tag.
 
 ## Use from Go
 
@@ -64,10 +65,11 @@ result, err := mine.Undo(ctx, numbers)
 `Store` is an interface of six methods over your database, `Model` one function. The program stays a single static file
 without cgo: the core runs in [wazero](https://github.com/tetratelabs/wazero), the only dependency. It needs Go 1.25.
 
-There is no tagged version yet, so take a commit, and build the `.wasm` from the same one to embed into your program:
+Take the package, and `quipu_embed.wasm` from the [release](https://github.com/limeflash/quipu-embed/releases/tag/v0.2.0) of
+the same version to embed into your program:
 
 ```sh
-go get github.com/limeflash/quipu-embed/go@<commit>
+go get github.com/limeflash/quipu-embed/go@v0.2.0
 ```
 
 To try it with no key and no database, build the core as above and run `go run ./example` in `go/`.
