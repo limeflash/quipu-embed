@@ -103,9 +103,9 @@ func TestOnlyTheLatestTenChangedNotesNewestFirst(t *testing.T) {
 	}
 	record := `{"v":1,"notes":[` + strings.Join(notes, ",") + `]}`
 	f := newFixture(t, func(c *config) {
-		c.call = func(context.Context, []byte) ([]byte, error) {
+		c.call = fits(func(context.Context, []byte) ([]byte, error) {
 			return []byte(`{"ok":true,"state":` + record + `}`), nil
-		}
+		})
 	})
 	must(f.store.Save(bg, "reader", record, 0, time.Time{}))(t)
 	stats := must(f.user.Stats(bg, ask("2026-01-01", "2026-01-01", "")))(t)

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # from release.yml, which attaches the core that was tested here
 
 permissions:
   contents: read
@@ -32,6 +33,11 @@ jobs:
       - run: cargo test
       - run: cargo build --release --target wasm32-unknown-unknown
       - run: node --test "js/*.test.js"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.os }}
+          path: target/wasm32-unknown-unknown/release/quipu_embed.wasm
+          if-no-files-found: error
       # The race detector needs cgo, which every runner has; the wrapper itself is built without it below.
       - name: Go wrapper
         working-directory: go
@@ -62,3 +68,54 @@ jobs:
           if cargo tree --prefix none --edges normal,build,dev | tail -n +2 | grep -q .; then
             echo "Cargo.toml must have no dependencies"; exit 1
           fi
+
+  compatible:
+    name: update and go back
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the previous release is built from its commit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo build --release --target wasm32-unknown-unknown
+      - run: bash scripts/compat.sh
+
+  package:
+    name: version and package
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-*
+          path: cores
+      - name: One version everywhere
+        run: node scripts/version.mjs
+      - name: The core built on each system
+        run: |
+          sha256sum cores/*/quipu_embed.wasm
+          # Windows differs in the names of source files: docs/DESIGN.md, "Releases".
+          cmp cores/core-ubuntu-latest/quipu_embed.wasm cores/core-macos-latest/quipu_embed.wasm
+      - name: Package
+        run: |
+          mkdir release
+          cp cores/core-ubuntu-latest/quipu_embed.wasm release/
+          cd release
+          sha256sum quipu_embed.wasm > quipu_embed.wasm.sha256
+          sha256sum -c quipu_embed.wasm.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release
+          if-no-files-found: error

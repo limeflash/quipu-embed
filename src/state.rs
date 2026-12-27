@@ -7,6 +7,10 @@ use crate::{
 };
 
 pub const DAY: u64 = 86_400_000;
+/// The formats of a record, its `v`. A new field, a new value or a new meaning is a new format:
+/// cores from before 0.2.0 lose an unknown field inside format 1 in silence.
+pub const READS: [u64; 1] = [1];
+pub const WRITES: u64 = 1;
 const LOG_CAP: usize = 50;
 const FORGOTTEN_CAP: usize = 200;
 
@@ -49,6 +53,17 @@ impl Operation {
     }
 }
 
+fn has_unknown(value: &Value, known: &[&str]) -> bool {
+    matches!(value, Value::Obj(members)
+        if members.iter().any(|(key, _)| !known.contains(&key.as_str())))
+}
+
+/// Every one of these fields and nothing more: of a field given twice, one would be lost.
+fn has_each_once(value: &Value, keys: &[&str]) -> bool {
+    matches!(value, Value::Obj(members) if members.len() == keys.len())
+        && keys.iter().all(|key| value.get(key).is_some())
+}
+
 #[derive(Debug, Clone)]
 pub struct Note {
     pub id: u64,
@@ -69,9 +84,27 @@ pub struct Note {
 }
 
 impl Note {
+    const KEYS: [&str; 12] = [
+        "id",
+        "text",
+        "group",
+        "person",
+        "source",
+        "from",
+        "quote",
+        "before",
+        "beforeFrom",
+        "message",
+        "created",
+        "changed",
+    ];
+
     fn read(value: &Value) -> Option<Note> {
         let text = |key| value.get(key)?.as_str().map(str::to_owned);
         let number = |key| value.get(key)?.as_number();
+        if !has_each_once(value, &Self::KEYS) {
+            return None;
+        }
         Some(Note {
             id: number("id").filter(|id| *id > 0)?,
             text: text("text")?,
@@ -133,8 +166,13 @@ pub struct Entry {
 }
 
 impl Entry {
+    const KEYS: [&str; 6] = ["n", "do", "id", "at", "message", "prev"];
+
     fn read(value: &Value) -> Option<Entry> {
         let number = |key| value.get(key)?.as_number();
+        if !has_each_once(value, &Self::KEYS) {
+            return None;
+        }
         let entry = Entry {
             n: number("n")?,
             operation: Operation::named(value.get("do")?.as_str()?)?,
@@ -187,6 +225,17 @@ pub struct State {
 }
 
 impl State {
+    const KEYS: [&str; 8] = [
+        "v",
+        "on",
+        "epoch",
+        "next",
+        "nextChange",
+        "notes",
+        "log",
+        "forgotten",
+    ];
+
     fn empty() -> State {
         State {
             on: true,
@@ -205,14 +254,32 @@ impl State {
         match value {
             None | Some(Value::Null) => Ok(State::empty()),
             Some(Value::Obj(members)) if members.is_empty() => Ok(State::empty()),
+            Some(value) if State::is_newer(value) => Err("newer"),
             Some(value) => State::read(value).ok_or("state"),
         }
+    }
+
+    /// A higher format, or a field this core does not know and would lose at the next save. It is
+    /// looked for before anything else, so that no other fault hides it.
+    fn is_newer(value: &Value) -> bool {
+        match value.get("v") {
+            Some(Value::Int(format)) if READS.contains(format) => {}
+            Some(Value::Int(format)) => return READS.iter().all(|known| format > known),
+            _ => return false,
+        }
+        let items = |key| value.get(key).and_then(Value::as_array).unwrap_or(&[]);
+        let note = |note| has_unknown(note, &Note::KEYS);
+        has_unknown(value, &State::KEYS)
+            || items("notes").iter().any(note)
+            || items("log").iter().any(|entry| {
+                has_unknown(entry, &Entry::KEYS) || entry.get("prev").is_some_and(note)
+            })
     }
 
     fn read(value: &Value) -> Option<State> {
         let positive = |key| value.get(key)?.as_number().filter(|number| *number > 0);
         let list = |key| value.get(key)?.as_array();
-        if positive("v")? != 1 {
+        if !READS.contains(&positive("v")?) || !has_each_once(value, &Self::KEYS) {
             return None;
         }
         let state = State {
@@ -246,7 +313,7 @@ impl State {
         let log = self.log.iter().map(Entry::write);
         let forgotten = self.forgotten.iter().map(|item| item.as_str().into());
         object([
-            ("v", 1.into()),
+            ("v", WRITES.into()),
             ("on", self.on.into()),
             ("epoch", self.epoch.into()),
             ("next", self.next.into()),
@@ -499,6 +566,107 @@ mod tests {
     }
 
     #[test]
+    fn written_keys_match_the_reader() {
+        fn keys(value: &Value, expected: &[&str]) {
+            let Value::Obj(members) = value else {
+                panic!("object expected")
+            };
+            let mut got: Vec<_> = members.iter().map(|(key, _)| key.as_str()).collect();
+            let mut expected = expected.to_vec();
+            got.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(got, expected);
+        }
+        let mut memory = Memory::new();
+        memory.add("Читает стихи");
+        memory.call("edit", r#""id":1,"text":"Читает книги""#);
+        keys(&memory.state, &State::KEYS);
+        keys(
+            &memory.state.get("notes").unwrap().as_array().unwrap()[0],
+            &Note::KEYS,
+        );
+        let log = memory.state.get("log").unwrap().as_array().unwrap();
+        for entry in log {
+            keys(entry, &Entry::KEYS);
+        }
+        keys(log[1].get("prev").unwrap(), &Note::KEYS);
+    }
+
+    /// A record with a note, a log and a note in it.
+    fn full_record() -> String {
+        let mut memory = Memory::new();
+        memory.add("Читает стихи");
+        memory.call("edit", r#""id":1,"text":"Читает книги""#);
+        json::to_string(&memory.state)
+    }
+
+    #[test]
+    fn no_call_goes_on_with_a_newer_record() {
+        let good = full_record();
+        let newer = good.replacen(r#""v":1"#, r#""v":2"#, 1);
+        for (operation, fields) in [
+            ("prepare", r#""message":"a""#),
+            ("recall", r#""message":"a""#),
+            (
+                "apply",
+                r#""message":"a","answer":"{\"changes\":[]}","seen":null"#,
+            ),
+            ("add", r#""text":"Любит кино""#),
+            ("edit", r#""id":1,"text":"Любит кино""#),
+            ("remove", r#""id":1"#),
+            ("drop", r#""from":["c1"]"#),
+            ("clear", r#""x":0"#),
+            ("undo", r#""n":[1]"#),
+            ("switch", r#""on":false"#),
+            ("prune", r#""x":0"#),
+        ] {
+            let request =
+                |state: &str| format!(r#"{{"do":"{operation}","state":{state},{fields}}}"#);
+            assert_eq!(error(&request(&newer)), "newer", "{operation}");
+            let reply = json::parse(&crate::call(&request(&good))).unwrap();
+            assert_eq!(reply.get("ok"), Some(&true.into()), "{operation}");
+        }
+        let seen = format!(
+            r#"{{"do":"apply","message":"a","answer":"{{}}","state":{good},"seen":{newer}}}"#
+        );
+        assert_eq!(error(&seen), "newer");
+    }
+
+    #[test]
+    fn an_unknown_field_is_newer_and_a_repeated_one_is_damage() {
+        let good = full_record();
+        // The first field of the record, of the note, of a log entry and of the note in it.
+        for place in [
+            r#"{"v":1"#,
+            r#""notes":[{"id":1"#,
+            r#""log":[{"n":1"#,
+            r#""prev":{"id":1"#,
+        ] {
+            assert!(good.contains(place), "{place}");
+            let with = |field: &str| {
+                let bad = good.replacen(place, &format!("{place},{field}"), 1);
+                error(&format!(r#"{{"do":"prune","state":{bad}}}"#))
+            };
+            assert_eq!(with(r#""mood":"бодрое""#), "newer", "{place}");
+            // The name the place ends with, once more.
+            let (_, field) = place.rsplit_once(['{', ',']).unwrap();
+            assert_eq!(with(field), "state", "{place}");
+        }
+        // Other damage does not hide it, and without a format there is nothing to be newer than.
+        for (state, code) in [
+            (r#"{"v":1,"mood":"бодрое"}"#, "newer"),
+            (r#"{"v":18446744073709551615}"#, "newer"),
+            (r#"{"v":0,"mood":1}"#, "state"),
+            (r#"{"v":1.5,"mood":1}"#, "state"),
+            (r#"{"v":"2"}"#, "state"),
+            (r#"{"mood":1}"#, "state"),
+        ] {
+            let request = format!(r#"{{"do":"prune","state":{state}}}"#);
+            assert_eq!(error(&request), code, "{state}");
+        }
+    }
+
+    #[test]
     fn a_new_record_starts_at_epoch_one() {
         for state in ["", r#","state":null"#, r#","state":{}"#] {
             let reply = crate::call(&format!(r#"{{"do":"prune"{state}}}"#));
@@ -516,13 +684,13 @@ mod tests {
         memory.add("Держит сервер в кладовке");
         let good = json::to_string(&memory.state);
         for (from, to) in [
-            (r#""v":1"#, r#""v":2"#),
+            (r#""v":1"#, r#""v":0"#),
             (r#""epoch":1"#, r#""epoch":0"#),
             (r#""nextChange":3"#, r#""nextChange":1"#),
             (r#""next":3"#, r#""next":2"#),
             (r#""id":2,"text""#, r#""id":1,"text""#),
             (r#""source":"user""#, r#""source":"robot""#),
-            (r#""beforeFrom":"""#, r#""x":"""#),
+            (r#""beforeFrom":"","#, ""),
             (r#""prev":null"#, r#""prev":{}"#),
             (r#""do":"add""#, r#""do":"remove""#),
             (r#""forgotten":[]"#, r#""forgotten":[1]"#),
@@ -530,7 +698,7 @@ mod tests {
             assert!(good.contains(from), "{from}");
             let bad = good.replacen(from, to, 1);
             let request = format!(r#"{{"do":"prune","state":{bad}}}"#);
-            assert_eq!(error(&request), "state", "{to}");
+            assert_eq!(error(&request), "state", "{from}: {to}");
         }
         for state in ["[]", r#""state""#, "1", r#"{"v":1}"#] {
             let request = format!(r#"{{"do":"recall","message":"a","state":{state}}}"#);

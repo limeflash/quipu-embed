@@ -1,6 +1,6 @@
 // Types shared between the modules of the wrapper. Not part of the public API.
 import type {
-  Asked, Change, Limits, Model, Refusal, Rules, State, Store, UndoRefusal, UsedNote,
+  Asked, Change, CoreVersion, Limits, Model, Refusal, Rules, State, Store, UndoRefusal, UsedNote,
 } from './index.js';
 
 interface StateReply {
@@ -40,14 +40,17 @@ export interface CoreRequest {
 }
 
 export interface Core {
-  call(request: CoreRequest): object | Promise<object>;
+  call(request: CoreRequest | { do: 'version' }): object | Promise<object>;
 }
 
-export type Invoke = <K extends Operation>(
-  operation: K,
-  state: State | null,
-  args?: Record<string, unknown>,
-) => Promise<CoreReplies[K]>;
+export interface Invoke {
+  <K extends Operation>(
+    operation: K,
+    state: State | null,
+    args?: Record<string, unknown>,
+  ): Promise<CoreReplies[K]>;
+  version(): Promise<CoreVersion>;
+}
 
 export interface Loaded {
   rev: unknown;

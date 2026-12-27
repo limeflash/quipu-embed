@@ -11,7 +11,9 @@ type Code string
 
 // Why an operation failed.
 const (
-	CodeState    Code = "state"    // the stored record is damaged or of another version
+	CodeState    Code = "state"    // the stored record is damaged
+	CodeNewer    Code = "newer"    // a newer core wrote the record: leave it as it is and take a core that fits
+	CodeContract Code = "contract" // this package does not work with this core
 	CodeAnswer   Code = "answer"   // the reply of the model is not what was asked for
 	CodeTimeout  Code = "timeout"  // out of time, by the limit or by the deadline of the caller
 	CodeAborted  Code = "aborted"  // the context was cancelled
@@ -79,8 +81,8 @@ func CodeOf(err error) Code {
 // isFailure tells the codes that an operation may fail with from the reasons of a refusal.
 func isFailure(code Code) bool {
 	switch code {
-	case CodeState, CodeAnswer, CodeTimeout, CodeAborted, CodeConflict, CodeStore, CodeModel,
-		CodeCore, CodeInput:
+	case CodeState, CodeNewer, CodeContract, CodeAnswer, CodeTimeout, CodeAborted, CodeConflict,
+		CodeStore, CodeModel, CodeCore, CodeInput:
 		return true
 	}
 	return false

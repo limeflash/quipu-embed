@@ -45,8 +45,9 @@ app ── js/ or go/ (wrapper: storage, model call, retries, statistics) ──
 - `message` is the fingerprint of the message a change came from: 64-bit FNV-1a in hex over its flattened text.
 - `forgotten` holds fingerprints (the last 200) of messages whose note the person undid or removed. The same message
   sent again cannot bring the note back; the same thought in a new message can.
-- An empty or missing state is `{"v":1,"on":true,"epoch":1,"next":1,"nextChange":1,"notes":[],"log":[],"forgotten":[]}`. A state with another
-  `v`, or a malformed one, is the error `state`: it is never silently replaced by an empty one.
+- An empty or missing state is `{"v":1,"on":true,"epoch":1,"next":1,"nextChange":1,"notes":[],"log":[],"forgotten":[]}`.
+  A damaged state is the error `state`, one that is newer than the core is `newer`: neither is ever silently replaced by an empty one or
+  written over. What is newer is said in Versions below.
 
 ## Core calls
 
@@ -71,6 +72,7 @@ Common input: `state`, `now` (ms), `limits` (`notes` 200, `text` 400 characters,
 | `switch` | `on` | `state` |
 | `prune` | | `state` without old log entries, `changed` |
 | `asks` | `message` | `asked`: `"remember"`, `"forget"` or null, without a model |
+| `version` | nothing, not even the common input | `version`, `contract`, `reads`, `writes`: see Versions |
 
 A change is `{"n":7,"do":"add"|"replace"|"remove","id":3,"text":"…","group":"…","before":"…"|null,"by":"model"|"user"}`;
 for `remove` `text` is the removed text. `undone` is a list of the changes that were undone.
@@ -169,8 +171,8 @@ await memory.admin.stats({ from, to, by: "month" });
   and applies again, three times at most, without asking the model again. Nothing changed: nothing is saved.
 - `learn` stops after `limits.learnMs` (20,000) or on `signal`; the codes are `timeout` and `aborted`.
 - `recall` waits for the store no longer than `limits.recallMs` (300), then gives an empty block with `timeout`.
-- A store that throws and a record that is malformed are errors (`store`, `state`), never an empty memory, and nothing is
-  written over them. When the record was there before the model was asked and is gone after, `learn` writes nothing.
+- A store that throws, a record that is damaged and one that is newer than the core are errors (`store`, `state`, `newer`),
+  never an empty memory, and nothing is written over them. When the record was there before the model was asked and is gone after, `learn` writes nothing.
 - `await memory.asks(message)` tells, without a model and without the store, that the person directly asks to remember
   or to forget. Then the app waits for `learn` first and answers after it; otherwise the two run side by side.
 - `await memory.purge({ limit })` cleans records that are due and gives `{cleaned, failed, more}`; for a scheduled job.
@@ -182,6 +184,9 @@ await memory.admin.stats({ from, to, by: "month" });
 - `purge` gives `more: true` when records beyond `limit` are due. A record that cannot be cleaned stays due and is counted
   in `failed`; `due` should give the oldest first.
 - Memory switched off: `learn` does not call the model.
+- `await memory.version()` gives `{version, contract, reads, writes}` of the core. Before its first use the core is asked
+  this once; one that does not fit is the error `contract` from every call that needs the core, only `asks` says nothing
+  as with any failure. See Versions.
 - Statistics never delay or break an answer: writes go to `waitUntil` when given, otherwise they are awaited and their
   failure is ignored.
 
@@ -207,6 +212,7 @@ err = m.Forget(ctx)
 owner, err := memory.Admin.Stats(ctx, period)
 asked := memory.Asks(ctx, message)
 purged, err := memory.Purge(ctx, limit)                   // 0: 100 records
+core, err := memory.Version(ctx)                          // Version, Contract, Reads, Writes
 ```
 
 **One dependency: [wazero](https://github.com/tetratelabs/wazero).** Go has no WebAssembly in its standard library.
@@ -246,6 +252,88 @@ second process. The core and the JavaScript wrapper stay without dependencies.
 **Projects are kept apart** by the store: a `Memory` knows one store, and nothing is shared between two of them. An app
 that keeps several projects in one database gives each its own store value, bound to the project, or puts the project into
 the id of the person. The core keeps nothing between calls.
+
+## Versions
+
+An app may replace the core (`.wasm`) apart from its own program, and go back to the earlier one, without losing
+notes.
+
+**One version number** for the core and both wrappers: `Cargo.toml`, `js/package.json`, `Version` in the Go package
+and the first heading of `CHANGELOG.md` say the same, and CI checks it. A release is the tag `vX.Y.Z`. Go looks for a
+module in a folder under a tag of its own, so the same commit also gets `go/vX.Y.Z`.
+
+**The call `version`** needs no state:
+
+```json
+{"ok":true,"version":"0.2.0","contract":1,"reads":[1],"writes":1}
+```
+
+`contract` is the number of the agreement between a core and a wrapper: the calls, their arguments and replies, and
+the parts of a record a wrapper looks at (`on`, `notes`, `log`). `reads` are the record formats (`v`) this core reads,
+`writes` the one it writes.
+
+**Before its first use of a core a wrapper asks for this**, and refuses a core whose contract it does not name with
+the error `contract`, before a note is given, changed or sent to the model. This version names 0 and 1. A core from
+before 0.2.0 does not know the call and answers `input`: that is contract 0, with no version (null, in Go an empty
+string), and it reads and writes format 1. The wrapper works with it. An answer that is neither is the error `core`.
+
+### The promise
+
+1. A wrapper works with every core whose contract number it names. With the same number any core works with any
+   wrapper, whichever of them is newer.
+2. The contract number grows only with a change that breaks this. A new call, a new optional argument, a new field in
+   a reply and a new error code do not: a wrapper ignores a field it does not know, gives a code it does not know as
+   `core`, and does without a call that an older core lacks.
+3. A core reads every record format that an earlier release wrote.
+4. From 0.2.0 on a core never drops what it does not know. A record that is newer than the core is the error `newer`, and no call
+   gives a state for it, so there is nothing to write over it with.
+5. A core writes a new format only when the release before it already reads that format. So the records never stand in
+   the way of going back one release.
+6. The call `version`, its four fields and the three functions of the ABI stay the same in every contract from 1 on.
+7. A patch release (the last number) changes neither the contract nor the format it writes. The changelog names every
+   release that does.
+
+The wrappers from before 0.2.0 ask nothing. They work with cores of contract 1 and call the error `newer` `core`; they
+must not be given a core of a later contract.
+
+### Record formats
+
+The number is `v`. **Format 1 is closed**: it has exactly the fields shown in State. A new field, a new value of `do`
+or `source`, or a new meaning of an old field gets a new number, always. Cores from before 0.2.0 are the reason: they
+refuse another `v`, but lose an unknown field inside format 1 in silence.
+
+- `newer`: `v` is a whole number above all that the core reads, or a record of a format it reads has a field it does
+  not know: in the record itself, in a note, in a log entry or in its `prev`. This is said even when something else in
+  the record is wrong as well. The app leaves the record as it is and takes a core that fits.
+- `state`: the record is damaged in any other way.
+
+### Replacing the core
+
+1. Make a second memory with the new file and ask for its version. `contract`: this core needs another wrapper.
+2. Its `reads` must have the format of every record in the store, that is the `writes` of every core that has saved
+   there.
+3. The same two steps decide about going back. A core with contract 0 must not come back once a core that writes
+   another format than 1 has saved a record: it would call those records damaged (`state`). It would leave them as
+   they are, but the person has no memory until a core that fits returns.
+
+### Releases
+
+A tag `vX.Y.Z` starts a workflow that runs all checks, compares the tag and `go/vX.Y.Z` with the version in the files,
+and attaches the `.wasm` that was tested, with its SHA-256. Both tags are pushed together, and never moved: Go keeps
+the first content it saw.
+
+CI also builds the core of the previous release and checks both ways: what one core wrote the other reads with the
+same contents, the wrappers of now run their tests with the core of then, and the wrappers of then with the core of
+now.
+
+**The same bytes again.** The released core is built on Linux by the compiler that `rust-toolchain.toml` names. The
+same commit gives the same bytes on Linux and macOS, in any folder, and CI compares them. Two things change them, both
+only the names of source files kept for panic messages:
+
+- Windows writes `src\state.rs` for `src/state.rs`. A core built there works the same and has another SHA-256.
+- With the component `rust-src` installed the compiler writes the full path of its own folder, which often has the
+  name of the user in it. Compare, and hand out, only cores built without it (`rustup component list --installed`
+  shows it), or take the released file.
 
 ## Statistics
 

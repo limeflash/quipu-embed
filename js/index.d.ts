@@ -5,9 +5,14 @@ export type RefusalCode =
 /** Why one change was not undone. `full`: there is no room to bring a removed note back. */
 export type UndoRefusalCode = 'changed' | 'gone' | 'full';
 
-/** Why an operation failed. `input` is a wrong argument. */
+/**
+ * Why an operation failed. `input` is a wrong argument. `state`: the stored record is damaged.
+ * `newer`: it was written by a newer core; leave it as it is and take a core that fits.
+ * `contract`: this wrapper does not work with this core.
+ */
 export type ErrorCode =
-  | 'state' | 'answer' | 'timeout' | 'aborted' | 'conflict' | 'store' | 'model' | 'core' | 'input';
+  | 'state' | 'newer' | 'contract' | 'answer' | 'timeout' | 'aborted' | 'conflict' | 'store' | 'model'
+  | 'core' | 'input';
 
 /** A change the person makes by hand throws with the reason it was refused. */
 export type MemoryErrorCode = ErrorCode | RefusalCode;
@@ -59,7 +64,8 @@ export interface LogEntry {
 
 /** The record of one person, as `notes.export()` gives it. */
 export interface State {
-  v: 1;
+  /** The record format; see `CoreVersion`. */
+  v: number;
   on: boolean;
   epoch: number;
   next: number;
@@ -248,7 +254,23 @@ export interface UserMemory {
   forget(): Promise<void>;
 }
 
+/**
+ * What the core is. It may take over from another one, or come back, when `reads` has every
+ * record format saved so far.
+ */
+export interface CoreVersion {
+  /** Null for a core from before 0.2.0, which has contract 0. */
+  version: string | null;
+  contract: number;
+  /** The record formats it reads. */
+  reads: number[];
+  /** The record format it writes. */
+  writes: number;
+}
+
 export interface Memory {
+  /** Throws `contract` when this wrapper does not work with the core. */
+  version(): Promise<CoreVersion>;
   forUser(userId: string): UserMemory;
   /** Whether the person directly asks to remember or to forget; no model and no store. */
   asks(message: string): Promise<Asked | null>;

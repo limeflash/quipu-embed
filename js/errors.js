@@ -7,7 +7,10 @@
  */
 
 /** @type {readonly ErrorCode[]} */
-const FAILURES = ['state', 'answer', 'timeout', 'aborted', 'conflict', 'store', 'model', 'core', 'input'];
+const FAILURES = [
+  'state', 'newer', 'contract', 'answer', 'timeout', 'aborted', 'conflict', 'store', 'model', 'core',
+  'input',
+];
 
 /** @type {readonly RefusalCode[]} */
 const REFUSALS = [

@@ -4075,7 +4075,7 @@
   {
     "name": "error: a record of another version",
     "in": {"do":"recall","message":"film","state":{"v":2}},
-    "out": {"ok":false,"error":"state"}
+    "out": {"ok":false,"error":"newer"}
   },
   {
     "name": "error: an answer without JSON",
@@ -4143,5 +4143,419 @@
       "now": 1767000000000
     },
     "out": {"ok":false,"error":"input"}
+  },
+  {
+    "name": "newer: an unknown field of the record",
+    "in": {
+      "do": "prune",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 2,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "",
+            "created": 1766827200001,
+            "changed": 1766827200002
+          }
+        ],
+        "log": [
+          {
+            "n": 2,
+            "do": "replace",
+            "id": 1,
+            "at": 1766827200002,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "",
+              "created": 1766827200001,
+              "changed": 1766827200002
+            }
+          }
+        ],
+        "forgotten": [],
+        "mood": "бодрое"
+      },
+      "now": 1766827200003
+    },
+    "out": {
+      "ok": false,
+      "error": "newer"
+    }
+  },
+  {
+    "name": "newer: an unknown field of a note",
+    "in": {
+      "do": "recall",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 2,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "",
+            "created": 1766827200001,
+            "changed": 1766827200002,
+            "mood": "бодрое"
+          }
+        ],
+        "log": [
+          {
+            "n": 2,
+            "do": "replace",
+            "id": 1,
+            "at": 1766827200002,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "",
+              "created": 1766827200001,
+              "changed": 1766827200002
+            }
+          }
+        ],
+        "forgotten": []
+      },
+      "now": 1766827200003,
+      "message": "Что почитать?"
+    },
+    "out": {
+      "ok": false,
+      "error": "newer"
+    }
+  },
+  {
+    "name": "newer: an unknown field of a log entry",
+    "in": {
+      "do": "undo",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 2,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "",
+            "created": 1766827200001,
+            "changed": 1766827200002
+          }
+        ],
+        "log": [
+          {
+            "n": 2,
+            "do": "replace",
+            "id": 1,
+            "at": 1766827200002,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "",
+              "created": 1766827200001,
+              "changed": 1766827200002
+            },
+            "mood": "бодрое"
+          }
+        ],
+        "forgotten": []
+      },
+      "now": 1766827200003,
+      "n": [
+        2
+      ]
+    },
+    "out": {
+      "ok": false,
+      "error": "newer"
+    }
+  },
+  {
+    "name": "newer: an unknown field of the note in a log entry",
+    "in": {
+      "do": "clear",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 2,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "",
+            "created": 1766827200001,
+            "changed": 1766827200002
+          }
+        ],
+        "log": [
+          {
+            "n": 2,
+            "do": "replace",
+            "id": 1,
+            "at": 1766827200002,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "",
+              "created": 1766827200001,
+              "changed": 1766827200002,
+              "mood": "бодрое"
+            }
+          }
+        ],
+        "forgotten": []
+      },
+      "now": 1766827200003
+    },
+    "out": {
+      "ok": false,
+      "error": "newer"
+    }
+  },
+  {
+    "name": "newer: a higher format",
+    "in": {
+      "do": "add",
+      "state": {
+        "v": 2,
+        "on": true,
+        "epoch": 1,
+        "next": 2,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "",
+            "created": 1766827200001,
+            "changed": 1766827200002
+          }
+        ],
+        "log": [
+          {
+            "n": 2,
+            "do": "replace",
+            "id": 1,
+            "at": 1766827200002,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "",
+              "created": 1766827200001,
+              "changed": 1766827200002
+            }
+          }
+        ],
+        "forgotten": []
+      },
+      "now": 1766827200003,
+      "text": "Любит кино"
+    },
+    "out": {
+      "ok": false,
+      "error": "newer"
+    }
+  },
+  {
+    "name": "newer: an unknown field in a record that is damaged as well",
+    "in": {
+      "do": "prune",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 2,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "",
+            "created": 1766827200001,
+            "changed": 1766827200002
+          }
+        ],
+        "log": [
+          {
+            "n": 2,
+            "do": "replace",
+            "id": 1,
+            "at": 1766827200002,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "",
+              "created": 1766827200001,
+              "changed": 1766827200002
+            }
+          }
+        ],
+        "forgotten": [],
+        "mood": "бодрое"
+      },
+      "now": 1766827200003
+    },
+    "out": {
+      "ok": false,
+      "error": "newer"
+    }
+  },
+  {
+    "name": "error: a note without one of its fields",
+    "in": {
+      "do": "prune",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 2,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "",
+            "created": 1766827200001,
+            "changed": 1766827200002
+          }
+        ],
+        "log": [
+          {
+            "n": 2,
+            "do": "replace",
+            "id": 1,
+            "at": 1766827200002,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "",
+              "created": 1766827200001,
+              "changed": 1766827200002
+            }
+          }
+        ],
+        "forgotten": []
+      },
+      "now": 1766827200003
+    },
+    "out": {
+      "ok": false,
+      "error": "state"
+    }
   }
 ]

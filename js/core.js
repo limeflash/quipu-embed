@@ -3,6 +3,7 @@ import { MemoryError, coreCode } from './errors.js';
 
 /**
  * @typedef {import('./index.js').Wasm} Wasm
+ * @typedef {import('./index.js').CoreVersion} CoreVersion
  * @typedef {import('./protocol.js').Core} Core
  * @typedef {import('./protocol.js').Invoke} Invoke
  * @typedef {import('./protocol.js').Operation} Operation
@@ -12,6 +13,10 @@ import { MemoryError, coreCode } from './errors.js';
  * @property {(pointer: number, length: number) => number} qe_call
  * @property {() => number} qe_out
  */
+
+// The contracts this wrapper works with: docs/DESIGN.md, "The promise". 0 is a core from before 0.2.0.
+const OLDEST_CONTRACT = 0;
+const NEWEST_CONTRACT = 1;
 
 /**
  * @param {Wasm | Promise<Wasm>} wasm
@@ -75,6 +80,47 @@ export function createCore(wasm) {
   };
 }
 
+/** @param {unknown} value */
+function isPositive(value) {
+  return Number.isSafeInteger(value) && Number(value) > 0;
+}
+
+/**
+ * What the core is. One that this wrapper cannot work with is the error `contract`.
+ *
+ * @param {Core} core
+ * @returns {Promise<CoreVersion>}
+ */
+async function askVersion(core) {
+  /** @type {any} */
+  let reply;
+  try {
+    reply = await core.call({ do: 'version' });
+  } catch {
+    throw new MemoryError('core');
+  }
+  // A core from before 0.2.0 does not know the call.
+  if (reply?.ok === false && reply.error === 'input') {
+    return { version: null, contract: 0, reads: [1], writes: 1 };
+  }
+  if (reply?.ok !== true || !isPositive(reply.contract)) {
+    throw new MemoryError('core');
+  }
+  const { version, contract, reads, writes } = reply;
+  // First of all: with another contract the rest of the reply may be anything.
+  if (contract > NEWEST_CONTRACT) {
+    const name = /^[\d.]+$/.test(version) ? `the core ${version}` : 'the core';
+    const range = `${OLDEST_CONTRACT} to ${NEWEST_CONTRACT}`;
+    throw new MemoryError('contract', `${name} has contract ${contract}, this wrapper takes ${range}`);
+  }
+  const isWhole = typeof version === 'string' && version !== '' && isPositive(writes)
+    && Array.isArray(reads) && reads.length > 0 && reads.every(isPositive);
+  if (!isWhole) {
+    throw new MemoryError('core');
+  }
+  return { version, contract, reads, writes };
+}
+
 /**
  * Calls of the core with the common input filled in and failures turned into `MemoryError`.
  *
@@ -84,6 +130,19 @@ export function createCore(wasm) {
  * @returns {Invoke}
  */
 export function createInvoke(core, now, limits) {
+  /** @type {Promise<CoreVersion> | undefined} */
+  let known;
+
+  /** Asked once; after a failure, again. */
+  async function version() {
+    known ??= askVersion(core).catch(error => {
+      known = undefined;
+      throw error;
+    });
+    const found = await known;
+    return { ...found, reads: [...found.reads] };
+  }
+
   const common = { notes: limits.notes, text: limits.text, block: limits.block };
 
   /**
@@ -94,6 +153,8 @@ export function createInvoke(core, now, limits) {
    * @returns {Promise<import('./protocol.js').CoreReplies[K]>}
    */
   async function invoke(operation, state, args) {
+    // Before a note is given, changed or sent to the model: does this core fit?
+    await version();
     /** @type {{ ok?: unknown, error?: unknown }} */
     let reply;
     try {
@@ -107,5 +168,5 @@ export function createInvoke(core, now, limits) {
     return /** @type {import('./protocol.js').CoreReplies[K]} */ (/** @type {unknown} */ (reply));
   }
 
-  return invoke;
+  return Object.assign(invoke, { version });
 }

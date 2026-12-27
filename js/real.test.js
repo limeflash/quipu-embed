@@ -1,22 +1,12 @@
 // The wrapper over the real core. Build it first:
 // cargo build --release --target wasm32-unknown-unknown
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { DAY, counters, fixture, saved } from './fixture.js';
+import { DAY, counters, fixture, realCore, saved } from './fixture.js';
 import { memoryStore } from './testing.js';
 
-const path = new URL('../target/wasm32-unknown-unknown/release/quipu_embed.wasm', import.meta.url);
-
-let wasm;
-try {
-  wasm = await readFile(path);
-} catch (error) {
-  if (error.code !== 'ENOENT') {
-    throw error;
-  }
-}
-const options = { skip: wasm ? false : `no ${path.pathname}: build the Rust core first` };
+const wasm = await realCore();
+const options = { skip: wasm ? false : 'build the Rust core first' };
 
 const rules = { groups: [{ id: 'taste', about: 'films and books' }], fallback: 'taste' };
 
@@ -99,8 +89,9 @@ test('old log entries go after a day', options, async () => {
 test('a record of another version is an error', options, async () => {
   const store = memoryStore();
   await store.save('reader', '{"v":2}', null, null);
-  const { user } = real({ store });
-  assert.equal((await user.recall({ message: 'Кино' })).error, 'state');
-  await assert.rejects(user.notes.add('A new note'), { code: 'state' });
+  const { user, memory } = real({ store });
+  const code = (await memory.version()).contract === 0 ? 'state' : 'newer';
+  assert.equal((await user.recall({ message: 'Кино' })).error, code);
+  await assert.rejects(user.notes.add('A new note'), { code });
   assert.equal((await store.load('reader')).data, '{"v":2}');
 });

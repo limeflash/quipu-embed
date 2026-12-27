@@ -180,6 +180,11 @@ test('the signal of the caller stops learn, before or during the model', async (
   assert.equal((await learning).error, 'aborted');
 });
 
+/** A core that fits and answers everything else with `call`. */
+const standIn = call => ({
+  call: request => (request.do === 'version' ? fakeCore().call(request) : call(request)),
+});
+
 test('each failure has its code, and nothing is written over a bad record', async () => {
   const failing = async () => {
     throw new Error('down');
@@ -190,7 +195,8 @@ test('each failure has its code, and nothing is written over a bad record', asyn
     ['model', { model: async () => undefined }],
     ['answer', { script: ['not JSON'] }],
     ['core', { core: { call: failing } }],
-    ['core', { core: { call: () => ({ ok: false, error: 'something new' }) } }],
+    ['core', { core: standIn(failing) }],
+    ['core', { core: standIn(() => ({ ok: false, error: 'something new' })) }],
     ['store', { store: { ...memoryStore(), load: failing } }],
     ['store', { store: { ...memoryStore(), save: failing }, script: [adds('Reads poetry')] }],
   ];

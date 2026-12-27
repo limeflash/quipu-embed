@@ -216,7 +216,7 @@ func TestEachFailureHasItsCode(t *testing.T) {
 	}
 	call := func(reply string, err error) func(*config) {
 		return func(c *config) {
-			c.call = func(context.Context, []byte) ([]byte, error) { return []byte(reply), err }
+			c.call = fits(func(context.Context, []byte) ([]byte, error) { return []byte(reply), err })
 		}
 	}
 	cases := map[string]struct {
@@ -258,7 +258,7 @@ func TestAReplyWithoutStateIsNotSaved(t *testing.T) {
 		store := hooked()
 		saves := countSaves(store)
 		f := newFixture(t, withStore(store), func(c *config) {
-			c.call = func(context.Context, []byte) ([]byte, error) { return []byte(reply), nil }
+			c.call = fits(func(context.Context, []byte) ([]byte, error) { return []byte(reply), nil })
 		})
 		wantCode(t, f.user.SetEnabled(bg, false, quipuembed.EnabledOptions{}), quipuembed.CodeCore)
 		_, err := f.user.Notes.Add(bg, "Reads poetry", quipuembed.AddOptions{NoModel: true})
@@ -278,21 +278,26 @@ func TestNothingIsWrittenOverABadRecord(t *testing.T) {
 	} {
 		t.Run(data, func(t *testing.T) {
 			f := newFixture(t)
+			code := quipuembed.CodeState
+			version := must(f.memory.Version(bg))(t)
+			if data == `{"v":2}` && version.Contract != 0 {
+				code = quipuembed.CodeNewer
+			}
 			must(f.store.Save(bg, "reader", data, 0, time.Time{}))(t)
-			wantCode(t, learn(f.user, "A book").Err, quipuembed.CodeState)
-			wantCode(t, f.user.Recall(bg, "A book").Err, quipuembed.CodeState)
+			wantCode(t, learn(f.user, "A book").Err, code)
+			wantCode(t, f.user.Recall(bg, "A book").Err, code)
 			_, err := f.user.Notes.List(bg)
-			wantCode(t, err, quipuembed.CodeState)
+			wantCode(t, err, code)
 			_, err = f.user.Notes.Export(bg)
-			wantCode(t, err, quipuembed.CodeState)
+			wantCode(t, err, code)
 			_, err = f.user.Enabled(bg)
-			wantCode(t, err, quipuembed.CodeState)
+			wantCode(t, err, code)
 			_, err = f.user.Notes.Add(bg, "A new note", quipuembed.AddOptions{})
-			wantCode(t, err, quipuembed.CodeState)
+			wantCode(t, err, code)
 			_, err = f.user.Undo(bg, []int64{1})
-			wantCode(t, err, quipuembed.CodeState)
+			wantCode(t, err, code)
 			err = f.user.SetEnabled(bg, false, quipuembed.EnabledOptions{Clear: true})
-			wantCode(t, err, quipuembed.CodeState)
+			wantCode(t, err, code)
 			if savedData(t, f.store, "reader") != data {
 				t.Fatal("written over")
 			}
@@ -312,9 +317,9 @@ func TestTheRecordIsKeptAsTheCoreWroteIt(t *testing.T) {
 	}
 	const given = `{"v":1,"big":9007199254740993,"text":"<a>"}`
 	f := newFixture(t, withStore(store), func(c *config) {
-		c.call = func(context.Context, []byte) ([]byte, error) {
+		c.call = fits(func(context.Context, []byte) ([]byte, error) {
 			return []byte(`{"ok":true,"state":` + given + `,"purgeAt":null}`), nil
-		}
+		})
 	})
 	check(t, f.user.SetEnabled(bg, false, quipuembed.EnabledOptions{}))
 	if written != given {
@@ -343,7 +348,7 @@ func TestADirectRequestIsKnownWithoutModelAndStore(t *testing.T) {
 		t.Fatal("the model was asked")
 	}
 	broken := newFixture(t, func(c *config) {
-		c.call = func(context.Context, []byte) ([]byte, error) { return nil, errDown }
+		c.call = fits(func(context.Context, []byte) ([]byte, error) { return nil, errDown })
 	})
 	if got := broken.memory.Asks(bg, "Remember this"); got != quipuembed.AskedNothing {
 		t.Fatalf("got %q", got)

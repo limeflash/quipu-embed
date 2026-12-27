@@ -50,6 +50,7 @@ function wipe(state) {
 
 const operations = {
   prepare: (state, { message }) => ({ system: 'stand-in', user: message, asked: asked(message) }),
+  version: () => ({ version: '0.0.0', contract: 1, reads: [1], writes: 1 }),
   asks: (state, { message }) => ({ asked: asked(message) }),
   sort: (state, { text }) => ({ system: 'stand-in', user: text }),
   prune: (state, input, stale) => ({ state, changed: stale }),

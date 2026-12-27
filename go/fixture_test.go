@@ -55,6 +55,21 @@ func realCall(tb testing.TB) quipuembed.CallFunc {
 	return sharedCore.core.Call
 }
 
+// fits makes a stand-in for the core one that fits: the version is answered, the rest is call's.
+func fits(call quipuembed.CallFunc) quipuembed.CallFunc {
+	return versioned(`{"ok":true,"version":"0.0.0","contract":1,"reads":[1],"writes":1}`, call)
+}
+
+// versioned is a core that gives this reply to the call for its version.
+func versioned(reply string, call quipuembed.CallFunc) quipuembed.CallFunc {
+	return func(ctx context.Context, request []byte) ([]byte, error) {
+		if string(request) == `{"do":"version"}` {
+			return []byte(reply), nil
+		}
+		return call(ctx, request)
+	}
+}
+
 // config is what a test may change before the Memory is made.
 type config struct {
 	quipuembed.Options

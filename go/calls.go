@@ -88,6 +88,10 @@ type coreLimits struct {
 func (m *Memory) invoke(
 	ctx context.Context, operation string, state json.RawMessage, args map[string]any, into reply,
 ) error {
+	// Before a note is given, changed or sent to the model: does this core fit?
+	if _, err := m.Version(ctx); err != nil {
+		return err
+	}
 	request := map[string]any{
 		"do":     operation,
 		"state":  state,
@@ -101,11 +105,7 @@ func (m *Memory) invoke(
 	}
 	answer, err := m.core.call(ctx, data)
 	if err != nil {
-		var ours *Error
-		if errors.As(err, &ours) {
-			return err
-		}
-		return &Error{Code: CodeCore, Err: err}
+		return coreFailed(err)
 	}
 	// The error of the decoder is not kept: it may quote the reply.
 	if json.Unmarshal(answer, into) != nil {
