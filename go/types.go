@@ -38,7 +38,8 @@ type Store interface {
 	// decrypted is an error.
 	Load(ctx context.Context, user string) (*Record, error)
 	// Save writes the record that has the revision rev, zero for a new one. It gives false when
-	// someone else wrote first. A zero purgeAt means there is nothing to purge.
+	// someone else wrote first. A zero purgeAt means there is nothing to purge. It must heed ctx: a
+	// Save that goes on after ctx is done may write a note the caller was told is not there.
 	Save(ctx context.Context, user, data string, rev int64, purgeAt time.Time) (bool, error)
 	// Due gives at most limit people whose purgeAt has come, the oldest first.
 	Due(ctx context.Context, now time.Time, limit int) ([]string, error)

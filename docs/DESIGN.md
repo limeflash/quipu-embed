@@ -220,7 +220,8 @@ second process. The core and the JavaScript wrapper stay without dependencies.
 - **Context.** Every call takes one. Cancelled: `aborted`. Out of time, by our limit or by the caller's deadline:
   `timeout`. `Limits.Learn` and `Limits.Recall` are durations. The store and the model get a context that carries the
   caller's values and ends in time; `Recall` and `Learn` return on time even when they ignore it, and what they leave
-  behind writes nothing after that.
+  behind starts no write after that. A `Save` that had already begun is the store's to stop: one that ignores its context may
+  still commit after the caller was told `timeout`.
 - **The model** also gets the id of the person, so that an app can charge the call to the right budget.
 - **Revisions** are `int64`, zero for "no record". A store must not give a record made again a revision that an earlier
   one had: a random number for every save is enough.
