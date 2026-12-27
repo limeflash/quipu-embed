@@ -41,7 +41,8 @@ check() {
   (cd "$old/src/go" && CI=1 go test -count=1 ${go_exception:+-skip "$go_exception"} ./...)
 }
 
-# The previous release. A wrapper of it expects the core to have its own version.
+# The earlier releases. A wrapper of them expects the core to have its own version.
+check v0.3.0 'the version of the real core' '^TestTheVersionOfTheCore$'
 check v0.2.0 'the version of the real core' '^TestTheVersionOfTheCore$'
 
 # The commit apps built from before the first release. Its tests expect `state` of a record with a

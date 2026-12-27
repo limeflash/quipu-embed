@@ -37,7 +37,8 @@ func body(code ...byte) []byte {
 const template = `{"ok":true,"n":0}`
 
 // counting is a module with the exports of the core. Its qe_call replies with the number of calls
-// its instance has had, and traps on a request of one byte. With params wrong, qe_out takes one.
+// its instance has had, traps on a request of one byte and never returns from one of three. With
+// params wrong, qe_out takes one.
 func counting(outType byte) []byte {
 	module := []byte{0, 'a', 's', 'm', 1, 0, 0, 0}
 	const i32 = 0x7f
@@ -57,6 +58,8 @@ func counting(outType byte) []byte {
 			body(0x41, 0x80, 0x08), // qe_alloc: i32.const 1024
 			body(
 				0x20, 1, 0x41, 1, 0x46, 0x04, 0x40, 0x00, 0x0b, // a length of 1: unreachable
+				0x20, 1, 0x41, 3, 0x46, 0x04, 0x40, // a length of 3:
+				0x03, 0x40, 0x0c, 0, 0x0b, 0x0b, // loop, br 0, end, end
 				0x23, 0, 0x41, 1, 0x6a, 0x24, 0, // the global, one more
 				0x41, 15, 0x23, 0, 0x41, '0', 0x6a, 0x3a, 0, 0, // written where the 0 is
 				0x41, byte(len(template)),
@@ -126,7 +129,7 @@ func TestWhatIsNotTheCoreIsAnError(t *testing.T) {
 			defer c.close()
 			// Again, to see that a failure leaves nothing that blocks the next call.
 			for range 2 * maxInstances {
-				answer, err := c.call(background, []byte("{}"))
+				answer, err := c.call(background, []byte("{}"), callLimit)
 				wantCore(t, err)
 				if answer != nil || idle(c) != 0 {
 					t.Fatalf("answer %q, %d idle", answer, idle(c))
@@ -142,14 +145,14 @@ func TestATrapThrowsTheInstanceAway(t *testing.T) {
 	defer c.close()
 	ask := func(want string) {
 		t.Helper()
-		answer, err := c.call(background, []byte("{}"))
+		answer, err := c.call(background, []byte("{}"), callLimit)
 		if err != nil || string(answer) != `{"ok":true,"n":`+want+`}` {
 			t.Fatalf("answer %s, %v; want n %s", answer, err, want)
 		}
 	}
 	ask("1")
 	ask("2")
-	_, err := c.call(background, []byte("x"))
+	_, err := c.call(background, []byte("x"), callLimit)
 	wantCore(t, err)
 	if idle(c) != 0 {
 		t.Fatal("kept")
@@ -160,11 +163,11 @@ func TestATrapThrowsTheInstanceAway(t *testing.T) {
 func TestTheReplyIsACopy(t *testing.T) {
 	c := newWasmCore(counting(2))
 	defer c.close()
-	first, err := c.call(background, []byte("{}"))
+	first, err := c.call(background, []byte("{}"), callLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.call(background, []byte("{}")); err != nil {
+	if _, err := c.call(background, []byte("{}"), callLimit); err != nil {
 		t.Fatal(err)
 	}
 	if string(first) != `{"ok":true,"n":1}` {
@@ -182,14 +185,14 @@ func TestWaitingForAnInstanceStops(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(background, 10*time.Millisecond)
 	defer cancel()
-	_, err := c.call(ctx, []byte("{}"))
+	_, err := c.call(ctx, []byte("{}"), callLimit)
 	if CodeOf(err) != CodeTimeout || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
 	// Close wakes who waits.
 	waiting := make(chan error, 1)
 	go func() {
-		_, err := c.call(background, []byte("{}"))
+		_, err := c.call(background, []byte("{}"), callLimit)
 		waiting <- err
 	}()
 	if err := c.close(); err != nil {
@@ -205,7 +208,7 @@ func TestAContextThatIsDoneStopsOnlyTheWaiting(t *testing.T) {
 	cancel()
 	// The stand-in counts its calls with one digit.
 	for range 9 {
-		if _, err := c.call(ctx, []byte("{}")); err != nil {
+		if _, err := c.call(ctx, []byte("{}"), callLimit); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -213,7 +216,7 @@ func TestAContextThatIsDoneStopsOnlyTheWaiting(t *testing.T) {
 
 func TestAfterCloseEveryCallFails(t *testing.T) {
 	c := newWasmCore(counting(2))
-	if _, err := c.call(background, []byte("{}")); err != nil {
+	if _, err := c.call(background, []byte("{}"), callLimit); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -221,7 +224,7 @@ func TestAfterCloseEveryCallFails(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err := c.call(background, []byte("{}"))
+	_, err := c.call(background, []byte("{}"), callLimit)
 	wantCore(t, err)
 }
 
@@ -229,12 +232,12 @@ func TestAfterCloseEveryCallFails(t *testing.T) {
 func TestAFailedCompileIsTriedAgain(t *testing.T) {
 	c := newWasmCore([]byte("garbage"))
 	defer c.close()
-	_, err := c.call(background, []byte("{}"))
+	_, err := c.call(background, []byte("{}"), callLimit)
 	wantCore(t, err)
 	c.mu.Lock()
 	c.wasm = counting(2)
 	c.mu.Unlock()
-	if _, err := c.call(background, []byte("{}")); err != nil {
+	if _, err := c.call(background, []byte("{}"), callLimit); err != nil {
 		t.Fatal(err)
 	}
 }

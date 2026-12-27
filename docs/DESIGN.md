@@ -325,8 +325,24 @@ second process. The core and the JavaScript wrapper stay without dependencies.
 - **The core.** Bytes of the `.wasm` come from the app, are compiled on the first call and kept until `Close`. A compile
   that failed is tried again on the next call. An instance serves one call at a time, so there are up to four, made when needed; a caller waiting for one
   can be cancelled. An instance has at most 64 MiB. After a trap, a pointer outside the memory or a reply that is not a
-  JSON object, the instance is thrown away and the call is `core`. A call that has begun is not interrupted: the check
-  wazero needs for that makes every call three to five times slower.
+  JSON object, the instance is thrown away and the call is `core`.
+- **A call of the core has five seconds, an import a minute**, with the making of its instance and without the
+  compiling of the core. After that it is stopped, its instance is thrown away and the call is `core`; nothing is saved.
+  The caller's context does not interrupt a call that has begun: `Recall` and `Learn` return on time (`timeout`,
+  `aborted`), and the call ends behind them. `Close` gives the calls that run five seconds and then stops them.
+  The limit is for a core that loops for ever, which no released core was seen to do. Go cannot interrupt machine code, and its garbage
+  collector waits for it, so one such call would stop the whole program, its timers too. The check wazero needs
+  (`WithCloseOnContextDone`) goes back to Go on every turn of a loop. That makes a call four to six times
+  slower. Measured with 200 notes on a busy desktop (Ryzen 7 7800X3D, store in memory), without the check and with it:
+
+  | | Notes of 60 characters | Notes of 400 |
+  |---|---|---|
+  | `Recall` | 4 → 19 ms | 17 → 94 ms |
+  | `Learn`, without the model's time | 11 → 45 ms | 39 → 195 ms |
+  | `Import` of all 200 | 0.2 → 1.0 s | 1.4 → 6.9 s |
+
+  The first call, which compiles the core, stays at 32 ms. An app with many long notes on a slow server may need a higher `Limits.Recall` than 300 ms.
+  JavaScript has no such limit: there a core that loops holds its thread.
 - A panic in the app's store or model becomes `store` or `model`: they run in goroutines the app cannot guard.
 - **Statistics as JSON** keep the names of JavaScript, with two differences: failures are in `failed` by code
   (`{"failed":{"model":1}}`) instead of `failed_model`, and `people` is left out when it is zero.
@@ -348,7 +364,7 @@ module in a folder under a tag of its own, so the same commit also gets `go/vX.Y
 **The call `version`** needs no state:
 
 ```json
-{"ok":true,"version":"0.3.0","contract":1,"reads":[1],"writes":1}
+{"ok":true,"version":"0.3.1","contract":1,"reads":[1],"writes":1}
 ```
 
 `contract` is the number of the agreement between a core and a wrapper: the calls, their arguments and replies, and
@@ -405,7 +421,7 @@ A tag `vX.Y.Z` starts a workflow that runs all checks, compares the tag and `go/
 and attaches the `.wasm` that was tested, with its SHA-256. Both tags are pushed together, and never moved: Go keeps
 the first content it saw.
 
-CI also builds the core of the previous release, and the one of `21e09cd1` that apps still run, and checks both ways: what one core wrote the other reads with the
+CI also builds the cores of the earlier releases, and the one of `21e09cd1` that apps still run, and checks both ways: what one core wrote the other reads with the
 same contents, the wrappers of now run their tests with the core of then, and the wrappers of then with the core of
 now.
 
@@ -417,6 +433,9 @@ only the names of source files kept for panic messages:
 - With the component `rust-src` installed the compiler writes the full path of its own folder, which often has the
   name of the user in it. Compare, and hand out, only cores built without it (`rustup component list --installed`
   shows it), or take the released file.
+
+A new version number alone also gives another file, with the functions in another order: Cargo puts the number into the
+names the compiler sorts them by.
 
 ## Statistics
 

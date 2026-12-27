@@ -6,12 +6,13 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 )
 
 // CallFunc stands in for the core of a Memory.
 type CallFunc func(ctx context.Context, request []byte) ([]byte, error)
 
-func (f CallFunc) call(ctx context.Context, request []byte) ([]byte, error) {
+func (f CallFunc) call(ctx context.Context, request []byte, _ time.Duration) ([]byte, error) {
 	return f(ctx, request)
 }
 
@@ -51,11 +52,20 @@ func NewWasm(wasm []byte) Wasm { return Wasm{newWasmCore(wasm)} }
 
 // Call makes one call of the core.
 func (w Wasm) Call(ctx context.Context, request []byte) ([]byte, error) {
-	return w.core.call(ctx, request)
+	return w.core.call(ctx, request, importLimit)
 }
 
 // Close frees the core.
 func (w Wasm) Close() error { return w.core.close() }
+
+// HungCall is a core that never returns, whatever it is asked, and gives up a call after limit.
+func HungCall(tb testing.TB, limit time.Duration) CallFunc {
+	stuck := newWasmCore(counting(2))
+	tb.Cleanup(func() { _ = stuck.close() })
+	return func(ctx context.Context, _ []byte) ([]byte, error) {
+		return stuck.call(ctx, forever, limit)
+	}
+}
 
 // MemoryKiB is the memory of the largest idle instance.
 func (w Wasm) MemoryKiB() float64 {

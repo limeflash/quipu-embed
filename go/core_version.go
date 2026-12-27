@@ -46,7 +46,7 @@ func (m *Memory) Version(ctx context.Context) (CoreVersion, error) {
 }
 
 func (m *Memory) askVersion(ctx context.Context) (*CoreVersion, error) {
-	data, err := m.core.call(ctx, []byte(`{"do":"version"}`))
+	data, err := m.core.call(ctx, []byte(`{"do":"version"}`), callLimit)
 	if err != nil {
 		return nil, coreFailed(err)
 	}

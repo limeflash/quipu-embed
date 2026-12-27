@@ -108,7 +108,11 @@ func (m *Memory) invoke(
 	if err != nil {
 		return &Error{Code: CodeCore, Err: err}
 	}
-	answer, err := m.core.call(ctx, data)
+	limit := callLimit
+	if operation == "import" {
+		limit = importLimit
+	}
+	answer, err := m.core.call(ctx, data, limit)
 	if err != nil {
 		return coreFailed(err)
 	}
