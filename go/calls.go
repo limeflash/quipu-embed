@@ -46,6 +46,11 @@ type applyReply struct {
 	Asked   Asked     `json:"asked"`
 }
 
+type importReply struct {
+	stateReply
+	Results []ImportResult `json:"results"`
+}
+
 type undoReply struct {
 	stateReply
 	Undone  []Change      `json:"undone"`

@@ -8,6 +8,8 @@ import { MemoryError, badInput } from './errors.js';
 /**
  * @typedef {import('./index.js').UserMemory} UserMemory
  * @typedef {import('./index.js').Person} Person
+ * @typedef {import('./index.js').ImportNote} ImportNote
+ * @typedef {import('./index.js').State} State
  * @typedef {import('./protocol.js').Context} Context
  * @typedef {import('./protocol.js').Increments} Increments
  */
@@ -22,6 +24,22 @@ function checkId(id) {
 /** @param {unknown} list */
 function isListOfStrings(list) {
   return Array.isArray(list) && list.every(item => typeof item === 'string');
+}
+
+/**
+ * Only what the core reads, in a form that JSON keeps: one bad item must not stop the others. JSON
+ * writes NaN as null, which says that the date is not known, and throws at some other values.
+ *
+ * @param {ImportNote} note
+ */
+function asSent(note) {
+  /** @param {unknown} value */
+  const word = value => (typeof value === 'string' || (value ?? null) === null ? value : 0);
+  const { text, group, person, created } = note ?? {};
+  const dated = (created ?? null) === null || Number.isFinite(created);
+  return {
+    text: word(text), group: word(group), person: word(person), created: dated ? created : 'wrong',
+  };
 }
 
 /**
@@ -71,6 +89,25 @@ export function createEdits(context, user) {
   }
 
   /**
+   * From a core too old to know the call, `input` is not a mistake of the caller.
+   *
+   * @param {State | null} state
+   * @param {Record<string, unknown>} args
+   */
+  async function invokeImport(state, args) {
+    try {
+      return await invoke('import', state, args);
+    } catch (error) {
+      const refused = error instanceof MemoryError && error.code === 'input';
+      if (refused && !await invoke.canImport()) {
+        const detail = 'the core is too old for this call; nothing was changed';
+        throw new MemoryError('unsupported', detail);
+      }
+      throw error;
+    }
+  }
+
+  /**
    * @param {string} text
    * @param {{ people?: Person[] }} [options]
    */
@@ -110,6 +147,23 @@ export function createEdits(context, user) {
     },
 
     add,
+
+    async import(list, { people = [] } = {}) {
+      if (!Array.isArray(list) || !Array.isArray(people)) {
+        throw badInput('import takes a list of notes and a list of people');
+      }
+      if (list.length === 0) {
+        return { results: [] };
+      }
+      const args = { notes: list.map(asSent), rules: context.rulesFor(user), people };
+      // Nothing is counted: an import is the doing of neither the model nor the person.
+      const results = await records.update(user, async record => {
+        const reply = await invokeImport(record?.state ?? null, args);
+        const taken = reply.results.some(result => result.reason === null);
+        return { value: reply.results, write: taken ? reply : undefined };
+      });
+      return { results };
+    },
 
     async edit(id, text, group) {
       checkId(id);

@@ -42,7 +42,8 @@ app ── js/ or go/ (wrapper: storage, model call, retries, statistics) ──
   some, so that the wrapper saves a clean state. After that the text of a removed note is nowhere in the record.
   Every call that gives a state also gives `purgeAt`: when its oldest entry is due (ms), or null. The app stores it in
   the open beside the record, so records that nobody opens again are found and cleaned on a schedule.
-- `message` is the fingerprint of the message a change came from: 64-bit FNV-1a in hex over its flattened text.
+- `message` is the fingerprint of the message a change came from: 64-bit FNV-1a in hex over its flattened text. The text
+  of an imported note counts as the message it came from, so of all notes with the source `user` only imported ones have one.
 - `forgotten` holds fingerprints (the last 200) of messages whose note the person undid or removed. The same message
   sent again cannot bring the note back; the same thought in a new message can.
 - An empty or missing state is `{"v":1,"on":true,"epoch":1,"next":1,"nextChange":1,"notes":[],"log":[],"forgotten":[]}`.
@@ -64,6 +65,7 @@ Common input: `state`, `now` (ms), `limits` (`notes` 200, `text` 400 characters,
 | `recall` | `message` | `block`, `used` (`[{id, text}]`), `total`, `stale` |
 | `sort` | `text`, `rules`, `people` | `system`, `user`: asks the model for the group and the person of a note written by hand |
 | `add` | `text`, `group`, `person`, or `answer` (the reply to `sort`) with `rules`, `people` | `state`, `changes` |
+| `import` | `notes`: up to 200 of `{text, group, person, created}`, `rules`, `people` | `state`, `results`: see Import |
 | `edit` | `id`, `text`, `group` (optional) | `state`, `changes` |
 | `remove` | `id` | `state`, `changes` |
 | `drop` | `from`: list of conversation ids | `state`, `changes`: every note from them is gone, every `before` from them too, and it cannot be undone. An empty id is ignored: notes written by hand have none |
@@ -125,7 +127,8 @@ The model's word is never enough:
 A sentence that asks to forget removes notes only: what the model adds or replaces from it is refused as `quote`. Other
 sentences of the same message are not affected.
 
-Refusals: `quote`, `id`, `text`, `long`, `secret`, `known`, `forgotten`, `full`, `shape`, `stale`. An answer that is not JSON is
+Refusals: `quote`, `id`, `text`, `long`, `secret`, `known`, `forgotten`, `full`, `shape`, `stale`, and in
+`import` also `date`. An answer that is not JSON is
 the error `answer`. `refused` is `[{index, reason}]`, by the place in the model's answer. `add`, `edit` and `sort` give the
 reason as their error, so a password written by hand is not sent to the model either. A quote proves the words were said, not that the note understood them; undo is for that.
 
@@ -144,6 +147,60 @@ It is refused with `changed` when the note was changed after that, with `gone` w
 Undoing what the model did adds the message's fingerprint to `forgotten`. The person's removal of a note does the same
 for the message the note came from, while the log still knows it. An undone entry leaves the log.
 
+## Import
+
+Notes an app already has move here in one call: at most 200 of one person, one load and one save, no model.
+
+```js
+const { results } = await m.notes.import([{ text, group, person, created }], { people });
+// Go: results, err := m.Notes.Import(ctx, notes, quipuembed.ImportOptions{People: people})
+```
+
+`results` has one answer for each note, in the same order: `{"id":12,"reason":null}` for a note that was taken,
+`{"id":null,"reason":"long"}` for a refused one. `known` also names the note that is there. The notes keep their
+order. A refused note never stops the others; over the limit of notes the first ones are taken and the rest are
+`full`. More than 200 notes, or a list that is no list, is the error `input`, and nothing is taken.
+
+- **The checks are those of a note written by hand**: `text`, `long`, `secret`, `known`, `full`; an unknown group
+  becomes `rules.fallback`, an unknown person becomes empty. An item that is not an object with a text is `shape`.
+- **`created`** is in milliseconds since 1970, and becomes both `created` and `changed`: an old note does not pass for
+  the latest. Missing, null or zero: the date is not known, and it is `now`. Later than `now`: `now`, or the note
+  would stay the latest for ever. Anything else, a text, a fraction, a number below zero: the note is refused with
+  `date`. A wrong date is not guessed at.
+- **`source` is `user`**, with an empty `from` and `quote`: no conversation and no words prove such a note.
+- **Nothing goes to the log**, like with `drop`: 200 entries would push out the changes the person may still want to
+  undo. So an import cannot be undone as a whole; each note can be removed, and that can be undone. `epoch` stays.
+- **Statistics count nothing**: it is neither the model nor the person. There is no new counter.
+- **Memory switched off**: the import works, like every edit by hand, and does not switch memory on.
+- **Beside a `learn`**: whoever saves second reads again. Neither loses what the other wrote. The model has not seen
+  the notes that came meanwhile, so it may add the same fact in other words, as after a note written by hand.
+
+**The call may be repeated**, for example when the answer was lost. A note that was taken before is refused and makes
+no second copy:
+
+| Since the first call the note was | A repeat |
+|---|---|
+| left as it was, or edited by hand | `known`, with its id |
+| removed by hand, or at the person's request in a conversation | `forgotten` |
+| replaced by the model | `forgotten` |
+| removed or edited, and that was undone | `known`, with its id |
+
+It is recognised by its flattened text. What does not hold:
+
+- After `clear` or `forget` nothing is known of earlier notes, and a repeat brings them all back. An app that clears a
+  memory must not repeat an import that began before.
+- `forgotten` keeps the last 200 fingerprints. When 200 others came after it, the note can come back.
+  They are also those of messages: a note with the very text of a message whose change was undone is `forgotten` too.
+- A note whose text the app changed between the calls is another note.
+- A note that was refused is judged anew. One refused as `known` because of a note the person wrote is taken when that
+  note is gone by the time of the repeat.
+- A core before 0.3.0 does not note that the model replaced or removed an imported note. If one was in use between the
+  calls, such a note comes back.
+
+A core before 0.3.0 does not know the call. The wrapper then gives the error `unsupported`, and nothing is changed:
+when the core answers `input`, the wrapper asks it for an import of no notes, and a core that refuses that too does
+not know the call.
+
 ## Wrapper (JavaScript)
 
 ```js
@@ -152,7 +209,7 @@ const m = memory.forUser(userId);                       // an empty id throws at
 const { block, used } = await m.recall({ message, signal });
 const { changes } = await m.learn({ message, before, from, people, signal });
 await m.undo(changes.map(c => c.n));
-await m.notes.list(); // add, edit, remove, clear, export
+await m.notes.list(); // add, import, edit, remove, clear, export
 await m.drop([conversationId]);
 await m.enabled(); await m.setEnabled(false, { clear: true });
 await m.stats({ from, to, by: "day" });
@@ -203,7 +260,7 @@ m, err := memory.ForUser(userID)                          // an empty id is an e
 recalled := m.Recall(ctx, message)                        // Block, Used, Total, Err
 learned := m.Learn(ctx, quipuembed.LearnInput{Message: message, Before: before, From: conversationID, People: people})
 result, err := m.Undo(ctx, numbers)                       // Undone, Refused
-notes, err := m.Notes.List(ctx)                           // Add, Edit, Remove, Clear, Export
+notes, err := m.Notes.List(ctx)                           // Add, Import, Edit, Remove, Clear, Export
 changes, err := m.Drop(ctx, []string{conversationID})
 on, err := m.Enabled(ctx)
 err = m.SetEnabled(ctx, false, quipuembed.EnabledOptions{Clear: true})
@@ -322,7 +379,7 @@ A tag `vX.Y.Z` starts a workflow that runs all checks, compares the tag and `go/
 and attaches the `.wasm` that was tested, with its SHA-256. Both tags are pushed together, and never moved: Go keeps
 the first content it saw.
 
-CI also builds the core of the previous release and checks both ways: what one core wrote the other reads with the
+CI also builds the core of the previous release, and the one of `21e09cd1` that apps still run, and checks both ways: what one core wrote the other reads with the
 same contents, the wrappers of now run their tests with the core of then, and the wrappers of then with the core of
 now.
 
@@ -340,7 +397,7 @@ only the names of source files kept for panic messages:
 One row of counters per person and day, in the time zone given to `createMemory`. **Never any text.** Counters:
 `answers`, `withMemory`, `added`, `replaced`, `removed`, `undone`, `edited`, `tokensIn`, `tokensOut`, `recallMs`,
 `learnMs`, `learns`, `turnedOn`, `turnedOff`, and `failed_<code>`. `added`, `replaced`, `removed` and `undone` count what
-the model did and what was undone of it, so their ratio shows mistakes; everything done by hand is `edited`.
+the model did and what was undone of it, so their ratio shows mistakes; everything done by hand is `edited`. An import counts nothing.
 
 `stats` gives data ready to draw: `{from, to, by, totals, previous, series}`. `previous` is the period of the same
 number of days just before, also by month; `series` has a point for every day or month, with zeros where nothing happened. For a person also
@@ -354,4 +411,4 @@ rules with no key and no network. For Go it is the package `embedtest`.
 
 ## Not here yet
 
-Search by meaning, expiry of notes, moving notes from another memory.
+Search by meaning, expiry of notes.

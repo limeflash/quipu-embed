@@ -168,5 +168,21 @@ export function createInvoke(core, now, limits) {
     return /** @type {import('./protocol.js').CoreReplies[K]} */ (/** @type {unknown} */ (reply));
   }
 
-  return Object.assign(invoke, { version });
+  /**
+   * A core from before 0.3.0 does not know `import`. It answers `input` even to one that takes in
+   * nothing, which a core that knows the call does not.
+   */
+  async function canImport() {
+    /** @type {any} */
+    let reply;
+    try {
+      reply = await core.call({ do: 'import', notes: [] });
+    } catch {
+      // A core that fails here has not said that it lacks the call.
+      return true;
+    }
+    return !(reply?.ok === false && reply.error === 'input');
+  }
+
+  return Object.assign(invoke, { version, canImport });
 }

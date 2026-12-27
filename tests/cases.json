@@ -4557,5 +4557,1129 @@
       "ok": false,
       "error": "state"
     }
+  },
+  {
+    "name": "import: each note is taken or refused by itself",
+    "in": {
+      "do": "import",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 3,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает стихи",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "",
+            "created": 1766000000000,
+            "changed": 1766000000000
+          }
+        ],
+        "log": [
+          {
+            "n": 1,
+            "do": "add",
+            "id": 1,
+            "at": 1766000000000,
+            "message": "",
+            "prev": null
+          },
+          {
+            "n": 2,
+            "do": "remove",
+            "id": 2,
+            "at": 1766000000002,
+            "message": "",
+            "prev": {
+              "id": 2,
+              "text": "Держит кота",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "f12a11beaed4f4a1",
+              "created": 1766000000001,
+              "changed": 1766000000001
+            }
+          }
+        ],
+        "forgotten": [
+          "f12a11beaed4f4a1"
+        ]
+      },
+      "now": 1767000000000,
+      "limits": {
+        "notes": 3
+      },
+      "rules": {
+        "groups": [
+          {
+            "id": "taste",
+            "about": "films and books"
+          },
+          {
+            "id": "home",
+            "about": "the home"
+          }
+        ],
+        "fallback": "taste"
+      },
+      "people": [
+        {
+          "id": "u7",
+          "name": "Ann"
+        }
+      ],
+      "notes": [
+        {
+          "text": "Держит  сервер\nв кладовке",
+          "group": "home",
+          "person": "u7",
+          "created": 1700000000000
+        },
+        "не объект",
+        {
+          "text": "Любит кино",
+          "group": 7
+        },
+        {
+          "text": " \n "
+        },
+        {
+          "text": "пароль qwerty123"
+        },
+        {
+          "text": "читает СТИХИ!"
+        },
+        {
+          "text": "Держит кота"
+        },
+        {
+          "text": "Любит вестерны",
+          "group": "other",
+          "person": "u9"
+        },
+        {
+          "text": "Любит вестерны."
+        },
+        {
+          "text": "Ходит в горы"
+        }
+      ]
+    },
+    "out": {
+      "ok": true,
+      "results": [
+        {
+          "id": 3,
+          "reason": null
+        },
+        {
+          "id": null,
+          "reason": "shape"
+        },
+        {
+          "id": null,
+          "reason": "shape"
+        },
+        {
+          "id": null,
+          "reason": "text"
+        },
+        {
+          "id": null,
+          "reason": "secret"
+        },
+        {
+          "id": 1,
+          "reason": "known"
+        },
+        {
+          "id": null,
+          "reason": "forgotten"
+        },
+        {
+          "id": 4,
+          "reason": null
+        },
+        {
+          "id": 4,
+          "reason": "known"
+        },
+        {
+          "id": null,
+          "reason": "full"
+        }
+      ],
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 5,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает стихи",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "",
+            "created": 1766000000000,
+            "changed": 1766000000000
+          },
+          {
+            "id": 3,
+            "text": "Держит сервер в кладовке",
+            "group": "home",
+            "person": "u7",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "c53474e88b78fe3a",
+            "created": 1700000000000,
+            "changed": 1700000000000
+          },
+          {
+            "id": 4,
+            "text": "Любит вестерны",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "4eef3d9b1e16ae94",
+            "created": 1767000000000,
+            "changed": 1767000000000
+          }
+        ],
+        "log": [],
+        "forgotten": [
+          "f12a11beaed4f4a1"
+        ]
+      },
+      "purgeAt": null
+    }
+  },
+  {
+    "name": "import: the model replaces an imported note and its text is forgotten",
+    "in": {
+      "do": "apply",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 4,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "78499c0613551ca5",
+            "created": 1766900000000,
+            "changed": 1766900000001
+          },
+          {
+            "id": 3,
+            "text": "Любит вестерны",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "4eef3d9b1e16ae94",
+            "created": 1766900000000,
+            "changed": 1766900000000
+          }
+        ],
+        "log": [
+          {
+            "n": 1,
+            "do": "replace",
+            "id": 1,
+            "at": 1766900000001,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "78499c0613551ca5",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          },
+          {
+            "n": 2,
+            "do": "remove",
+            "id": 2,
+            "at": 1766900000002,
+            "message": "",
+            "prev": {
+              "id": 2,
+              "text": "Держит кота",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "f12a11beaed4f4a1",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          }
+        ],
+        "forgotten": [
+          "f12a11beaed4f4a1"
+        ]
+      },
+      "seen": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 4,
+        "nextChange": 3,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "78499c0613551ca5",
+            "created": 1766900000000,
+            "changed": 1766900000001
+          },
+          {
+            "id": 3,
+            "text": "Любит вестерны",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "4eef3d9b1e16ae94",
+            "created": 1766900000000,
+            "changed": 1766900000000
+          }
+        ],
+        "log": [
+          {
+            "n": 1,
+            "do": "replace",
+            "id": 1,
+            "at": 1766900000001,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "78499c0613551ca5",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          },
+          {
+            "n": 2,
+            "do": "remove",
+            "id": 2,
+            "at": 1766900000002,
+            "message": "",
+            "prev": {
+              "id": 2,
+              "text": "Держит кота",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "f12a11beaed4f4a1",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          }
+        ],
+        "forgotten": [
+          "f12a11beaed4f4a1"
+        ]
+      },
+      "now": 1766900000003,
+      "message": "Я разлюбил вестерны.",
+      "answer": "{\"said\":[],\"changes\":[{\"do\":\"replace\",\"id\":3,\"text\":\"Разлюбил вестерны\",\"quote\":\"разлюбил вестерны\"}]}",
+      "from": "c1",
+      "rules": {
+        "groups": [
+          {
+            "id": "taste",
+            "about": "films and books"
+          },
+          {
+            "id": "home",
+            "about": "the home"
+          }
+        ],
+        "fallback": "taste"
+      }
+    },
+    "out": {
+      "ok": true,
+      "changes": [
+        {
+          "n": 3,
+          "do": "replace",
+          "id": 3,
+          "text": "Разлюбил вестерны",
+          "group": "taste",
+          "before": "Любит вестерны",
+          "by": "model"
+        }
+      ],
+      "refused": [],
+      "asked": null,
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 4,
+        "nextChange": 4,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "78499c0613551ca5",
+            "created": 1766900000000,
+            "changed": 1766900000001
+          },
+          {
+            "id": 3,
+            "text": "Разлюбил вестерны",
+            "group": "taste",
+            "person": "",
+            "source": "model",
+            "from": "c1",
+            "quote": "Я разлюбил вестерны.",
+            "before": "Любит вестерны",
+            "beforeFrom": "",
+            "message": "942b6b1320dead84",
+            "created": 1766900000000,
+            "changed": 1766900000003
+          }
+        ],
+        "log": [
+          {
+            "n": 1,
+            "do": "replace",
+            "id": 1,
+            "at": 1766900000001,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "78499c0613551ca5",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          },
+          {
+            "n": 2,
+            "do": "remove",
+            "id": 2,
+            "at": 1766900000002,
+            "message": "",
+            "prev": {
+              "id": 2,
+              "text": "Держит кота",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "f12a11beaed4f4a1",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          },
+          {
+            "n": 3,
+            "do": "replace",
+            "id": 3,
+            "at": 1766900000003,
+            "message": "942b6b1320dead84",
+            "prev": {
+              "id": 3,
+              "text": "Любит вестерны",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "4eef3d9b1e16ae94",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          }
+        ],
+        "forgotten": [
+          "f12a11beaed4f4a1",
+          "4eef3d9b1e16ae94"
+        ]
+      },
+      "purgeAt": 1766986400001
+    }
+  },
+  {
+    "name": "import: a repeat after an edit, a removal and a replacement makes no copy",
+    "in": {
+      "do": "import",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 4,
+        "nextChange": 4,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "78499c0613551ca5",
+            "created": 1766900000000,
+            "changed": 1766900000001
+          },
+          {
+            "id": 3,
+            "text": "Разлюбил вестерны",
+            "group": "taste",
+            "person": "",
+            "source": "model",
+            "from": "c1",
+            "quote": "Я разлюбил вестерны.",
+            "before": "Любит вестерны",
+            "beforeFrom": "",
+            "message": "942b6b1320dead84",
+            "created": 1766900000000,
+            "changed": 1766900000003
+          }
+        ],
+        "log": [
+          {
+            "n": 1,
+            "do": "replace",
+            "id": 1,
+            "at": 1766900000001,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "78499c0613551ca5",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          },
+          {
+            "n": 2,
+            "do": "remove",
+            "id": 2,
+            "at": 1766900000002,
+            "message": "",
+            "prev": {
+              "id": 2,
+              "text": "Держит кота",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "f12a11beaed4f4a1",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          },
+          {
+            "n": 3,
+            "do": "replace",
+            "id": 3,
+            "at": 1766900000003,
+            "message": "942b6b1320dead84",
+            "prev": {
+              "id": 3,
+              "text": "Любит вестерны",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "4eef3d9b1e16ae94",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          }
+        ],
+        "forgotten": [
+          "f12a11beaed4f4a1",
+          "4eef3d9b1e16ae94"
+        ]
+      },
+      "now": 1767000000000,
+      "rules": {
+        "groups": [
+          {
+            "id": "taste",
+            "about": "films and books"
+          },
+          {
+            "id": "home",
+            "about": "the home"
+          }
+        ],
+        "fallback": "taste"
+      },
+      "notes": [
+        {
+          "text": "Читает стихи"
+        },
+        {
+          "text": "Держит кота"
+        },
+        {
+          "text": "Любит вестерны"
+        }
+      ]
+    },
+    "out": {
+      "ok": true,
+      "results": [
+        {
+          "id": 1,
+          "reason": "known"
+        },
+        {
+          "id": null,
+          "reason": "forgotten"
+        },
+        {
+          "id": null,
+          "reason": "forgotten"
+        }
+      ],
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 4,
+        "nextChange": 4,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "78499c0613551ca5",
+            "created": 1766900000000,
+            "changed": 1766900000001
+          },
+          {
+            "id": 3,
+            "text": "Разлюбил вестерны",
+            "group": "taste",
+            "person": "",
+            "source": "model",
+            "from": "c1",
+            "quote": "Я разлюбил вестерны.",
+            "before": "Любит вестерны",
+            "beforeFrom": "",
+            "message": "942b6b1320dead84",
+            "created": 1766900000000,
+            "changed": 1766900000003
+          }
+        ],
+        "log": [],
+        "forgotten": [
+          "f12a11beaed4f4a1",
+          "4eef3d9b1e16ae94"
+        ]
+      },
+      "purgeAt": null
+    }
+  },
+  {
+    "name": "import: an undone replacement gives the note and its text back",
+    "in": {
+      "do": "undo",
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 4,
+        "nextChange": 4,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "78499c0613551ca5",
+            "created": 1766900000000,
+            "changed": 1766900000001
+          },
+          {
+            "id": 3,
+            "text": "Разлюбил вестерны",
+            "group": "taste",
+            "person": "",
+            "source": "model",
+            "from": "c1",
+            "quote": "Я разлюбил вестерны.",
+            "before": "Любит вестерны",
+            "beforeFrom": "",
+            "message": "942b6b1320dead84",
+            "created": 1766900000000,
+            "changed": 1766900000003
+          }
+        ],
+        "log": [
+          {
+            "n": 1,
+            "do": "replace",
+            "id": 1,
+            "at": 1766900000001,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "78499c0613551ca5",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          },
+          {
+            "n": 2,
+            "do": "remove",
+            "id": 2,
+            "at": 1766900000002,
+            "message": "",
+            "prev": {
+              "id": 2,
+              "text": "Держит кота",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "f12a11beaed4f4a1",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          },
+          {
+            "n": 3,
+            "do": "replace",
+            "id": 3,
+            "at": 1766900000003,
+            "message": "942b6b1320dead84",
+            "prev": {
+              "id": 3,
+              "text": "Любит вестерны",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "4eef3d9b1e16ae94",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          }
+        ],
+        "forgotten": [
+          "f12a11beaed4f4a1",
+          "4eef3d9b1e16ae94"
+        ]
+      },
+      "now": 1766900000004,
+      "n": [
+        3
+      ]
+    },
+    "out": {
+      "ok": true,
+      "undone": [
+        {
+          "n": 3,
+          "do": "replace",
+          "id": 3,
+          "text": "Разлюбил вестерны",
+          "group": "taste",
+          "before": "Любит вестерны",
+          "by": "model"
+        }
+      ],
+      "refused": [],
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 4,
+        "nextChange": 4,
+        "notes": [
+          {
+            "id": 1,
+            "text": "Читает книги",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "78499c0613551ca5",
+            "created": 1766900000000,
+            "changed": 1766900000001
+          },
+          {
+            "id": 3,
+            "text": "Любит вестерны",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "4eef3d9b1e16ae94",
+            "created": 1766900000000,
+            "changed": 1766900000000
+          }
+        ],
+        "log": [
+          {
+            "n": 1,
+            "do": "replace",
+            "id": 1,
+            "at": 1766900000001,
+            "message": "",
+            "prev": {
+              "id": 1,
+              "text": "Читает стихи",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "78499c0613551ca5",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          },
+          {
+            "n": 2,
+            "do": "remove",
+            "id": 2,
+            "at": 1766900000002,
+            "message": "",
+            "prev": {
+              "id": 2,
+              "text": "Держит кота",
+              "group": "taste",
+              "person": "",
+              "source": "user",
+              "from": "",
+              "quote": "",
+              "before": null,
+              "beforeFrom": "",
+              "message": "f12a11beaed4f4a1",
+              "created": 1766900000000,
+              "changed": 1766900000000
+            }
+          }
+        ],
+        "forgotten": [
+          "f12a11beaed4f4a1",
+          "942b6b1320dead84"
+        ]
+      },
+      "purgeAt": 1766986400001
+    }
+  },
+  {
+    "name": "import: a date is taken, taken for now or refused",
+    "in": {
+      "do": "import",
+      "state": null,
+      "now": 1767000000000,
+      "rules": {
+        "groups": [
+          {
+            "id": "taste",
+            "about": "films and books"
+          },
+          {
+            "id": "home",
+            "about": "the home"
+          }
+        ],
+        "fallback": "taste"
+      },
+      "notes": [
+        {
+          "text": "без даты"
+        },
+        {
+          "text": "дата null",
+          "created": null
+        },
+        {
+          "text": "дата ноль",
+          "created": 0
+        },
+        {
+          "text": "давняя дата",
+          "created": 1000
+        },
+        {
+          "text": "дата из будущего",
+          "created": 1767000000001
+        },
+        {
+          "text": "дата до 1970",
+          "created": -1
+        },
+        {
+          "text": "дробная дата",
+          "created": 1.5
+        },
+        {
+          "text": "дата словами",
+          "created": "2020-01-01"
+        }
+      ]
+    },
+    "out": {
+      "ok": true,
+      "results": [
+        {
+          "id": 1,
+          "reason": null
+        },
+        {
+          "id": 2,
+          "reason": null
+        },
+        {
+          "id": 3,
+          "reason": null
+        },
+        {
+          "id": 4,
+          "reason": null
+        },
+        {
+          "id": 5,
+          "reason": null
+        },
+        {
+          "id": null,
+          "reason": "date"
+        },
+        {
+          "id": null,
+          "reason": "date"
+        },
+        {
+          "id": null,
+          "reason": "date"
+        }
+      ],
+      "state": {
+        "v": 1,
+        "on": true,
+        "epoch": 1,
+        "next": 6,
+        "nextChange": 1,
+        "notes": [
+          {
+            "id": 1,
+            "text": "без даты",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "39156ba194fce59f",
+            "created": 1767000000000,
+            "changed": 1767000000000
+          },
+          {
+            "id": 2,
+            "text": "дата null",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "760f0ab0382ad29b",
+            "created": 1767000000000,
+            "changed": 1767000000000
+          },
+          {
+            "id": 3,
+            "text": "дата ноль",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "a3c990c90bbdef2f",
+            "created": 1767000000000,
+            "changed": 1767000000000
+          },
+          {
+            "id": 4,
+            "text": "давняя дата",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "51afe330c3928e5b",
+            "created": 1000,
+            "changed": 1000
+          },
+          {
+            "id": 5,
+            "text": "дата из будущего",
+            "group": "taste",
+            "person": "",
+            "source": "user",
+            "from": "",
+            "quote": "",
+            "before": null,
+            "beforeFrom": "",
+            "message": "fc07546b2e77a588",
+            "created": 1767000000000,
+            "changed": 1767000000000
+          }
+        ],
+        "log": [],
+        "forgotten": []
+      },
+      "purgeAt": null
+    }
   }
 ]

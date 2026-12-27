@@ -33,6 +33,7 @@ const operations = user => ({
   list: () => user.notes.list(),
   export: () => user.notes.export(),
   add: () => user.notes.add('Любит кино'),
+  import: () => user.notes.import([{ text: 'Любит кино' }]),
   edit: () => user.notes.edit(1, 'Любит кино'),
   remove: () => user.notes.remove(1),
   clear: () => user.notes.clear(),
@@ -62,9 +63,14 @@ test('the version of the real core is that of the package', options, async () =>
   const found = await memory.version();
   const { version } = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
   const expected = { version, contract: 1, reads: [1], writes: 1 };
-  // Only scripts/compat.sh names another core; the one built here must say what it is.
-  const old = process.env.QUIPU_EMBED_WASM && found.contract === 0;
-  assert.deepEqual(found, old ? BEFORE_VERSIONS : expected);
+  // Only scripts/compat.sh names another core, an earlier one with its own version or none; the
+  // one built here must say what it is.
+  const named = Boolean(process.env.QUIPU_EMBED_WASM);
+  if (named && found.contract === 0) {
+    assert.deepEqual(found, BEFORE_VERSIONS);
+    return;
+  }
+  assert.deepEqual(found, named ? { ...expected, version: found.version } : expected);
 });
 
 test('the core is asked once, and again after a failure', async () => {

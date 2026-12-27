@@ -10,6 +10,9 @@ use crate::{
     text::{Asked, Message, fingerprint, flatten, note_text, secret},
 };
 
+/// The most notes one import takes.
+const IMPORT_CAP: usize = 200;
+
 /// One change that was made, as the reply tells it.
 struct Change {
     n: u64,
@@ -80,12 +83,42 @@ struct Draft<'a> {
     person: &'a str,
 }
 
-fn known(state: &State, text: &str, except: Option<u64>) -> bool {
+/// The id of a note, other than `except`, that says the same.
+fn known(state: &State, text: &str, except: Option<u64>) -> Option<u64> {
     let wanted = flatten(text);
     state
         .notes
         .iter()
-        .any(|note| Some(note.id) != except && flatten(&note.text) == wanted)
+        .find(|note| Some(note.id) != except && flatten(&note.text) == wanted)
+        .map(|note| note.id)
+}
+
+/// The id of one more note, when there is room for it.
+fn take_id(state: &mut State, limit: usize) -> Result<u64, Code> {
+    let id = state.next;
+    if state.notes.len() >= limit || id >= MAX_NUMBER {
+        return Err("full");
+    }
+    state.next = id + 1;
+    Ok(id)
+}
+
+/// A new note as one written by hand is; the caller adds what else there is to say of its origin.
+fn new_note(settings: &Settings, id: u64, text: String, draft: &Draft, at: u64) -> Note {
+    Note {
+        id,
+        text,
+        group: settings.group(draft.group),
+        person: settings.person(draft.person),
+        source: By::User,
+        from: String::new(),
+        quote: String::new(),
+        before: None,
+        before_from: String::new(),
+        message: String::new(),
+        created: at,
+        changed: at,
+    }
 }
 
 fn add(
@@ -100,30 +133,16 @@ fn add(
     if secret(origin.quote) {
         return Err("secret");
     }
-    if known(state, &text, None) {
+    if known(state, &text, None).is_some() {
         return Err("known");
     }
-    if state.notes.len() >= settings.limits.notes {
-        return Err("full");
-    }
-    let id = state.next;
-    if id >= MAX_NUMBER {
-        return Err("full");
-    }
-    state.next = id + 1;
+    let id = take_id(state, settings.limits.notes)?;
     let note = Note {
-        id,
-        text,
-        group: settings.group(draft.group),
-        person: settings.person(draft.person),
         source: origin.by(),
         from: origin.from.to_owned(),
         quote: origin.quote.to_owned(),
-        before: None,
-        before_from: String::new(),
         message: origin.message.to_owned(),
-        created: now,
-        changed: now,
+        ..new_note(settings, id, text, &draft, now)
     };
     let n = state.record(Operation::Add, id, now, origin.message, None);
     let change = Change::new(n, Operation::Add, &note, origin.by());
@@ -143,6 +162,15 @@ fn rewrite(state: &mut State, index: usize, mut note: Note, now: u64, message: &
         By::Model
     };
     Change::new(n, Operation::Replace, &state.notes[index], by)
+}
+
+/// When the model changes or removes an imported note, a repeat of the import must not bring the
+/// old one back.
+fn forget_import(state: &mut State, index: usize) {
+    if state.notes[index].imported() {
+        let key = state.notes[index].message.clone();
+        state.forget(&key);
+    }
 }
 
 /// The model replaces a note: the earlier text is kept one step back.
@@ -169,7 +197,8 @@ fn replace(
         person => settings.person(person),
     };
     let same_place = group == old.group && person == old.person;
-    if known(state, &text, Some(old.id)) || same_place && flatten(&text) == flatten(&old.text) {
+    let twin = known(state, &text, Some(old.id)).is_some();
+    if twin || same_place && flatten(&text) == flatten(&old.text) {
         return Err("known");
     }
     let mut note = old.clone();
@@ -184,6 +213,7 @@ fn replace(
     note.from = origin.from.to_owned();
     note.quote = origin.quote.to_owned();
     note.message = origin.message.to_owned();
+    forget_import(state, index);
     Ok(rewrite(state, index, note, now, origin.message))
 }
 
@@ -197,7 +227,7 @@ fn edit(state: &mut State, input: &Value, settings: &Settings, now: u64) -> Resu
     };
     let index = state.position(id).ok_or("id")?;
     let text = note_text(raw, settings.limits.text)?;
-    if known(state, &text, Some(id)) {
+    if known(state, &text, Some(id)).is_some() {
         return Err("known");
     }
     let mut note = state.notes[index].clone();
@@ -224,6 +254,9 @@ fn remove(state: &mut State, index: usize, now: u64, message: &str) -> Change {
 struct Answer<'a> {
     message: Message<'a>,
     fingerprint: String,
+    /// The message was forgotten when it came. What its own answer forgets, the text of an
+    /// imported note, does not count against it.
+    forgotten: bool,
     from: &'a str,
     /// The record the model was shown.
     seen: State,
@@ -276,6 +309,7 @@ impl Answer<'_> {
         };
         if operation == Operation::Remove {
             let index = named(state)?;
+            forget_import(state, index);
             return Ok(remove(state, index, self.now, &self.fingerprint));
         }
         let draft = Draft {
@@ -294,7 +328,7 @@ impl Answer<'_> {
             Operation::Replace => Some(named(state)?),
             _ => None,
         };
-        if state.is_forgotten(&self.fingerprint) {
+        if self.forgotten {
             return Err("forgotten");
         }
         match index {
@@ -317,7 +351,7 @@ impl Answer<'_> {
         if self.stale {
             return Err("stale");
         }
-        if state.is_forgotten(&self.fingerprint) {
+        if self.forgotten {
             return Err("forgotten");
         }
         let draft = Draft {
@@ -343,9 +377,11 @@ fn apply(state: &mut State, input: &Value, settings: &Settings, now: u64) -> Res
     let parsed = json::first_object(reply).ok_or("answer")?;
     let proposals = parsed.get("changes").and_then(Value::as_array);
     let proposals = proposals.ok_or("answer")?;
+    let fingerprint = fingerprint(message);
     let answer = Answer {
         message: Message::new(message),
-        fingerprint: fingerprint(message),
+        forgotten: state.is_forgotten(&fingerprint),
+        fingerprint,
         from,
         stale: seen.epoch != state.epoch,
         seen,
@@ -419,6 +455,11 @@ fn undo_one(state: &mut State, n: u64, limit: usize) -> Result<Change, Code> {
         _ => return Err("changed"),
     };
     if !entry.message.is_empty() {
+        // An imported note that the model changed or removed is back. Its text first: the message
+        // behind the change may say the very same, and that one stays forgotten.
+        if let Some(previous) = entry.previous.as_ref().filter(|note| note.imported()) {
+            state.unforget(&previous.message);
+        }
         state.forget(&entry.message);
     } else if entry.operation == Operation::Remove {
         state.unforget(&undone.message);
@@ -487,6 +528,71 @@ fn drop_conversations(state: &mut State, input: &Value, now: u64) -> Result<Fiel
     Ok(vec![changes_field("changes", &changes)])
 }
 
+/// When an imported note was made. A date that is not known is now, and so is one still to come: a
+/// note from the future would stay the latest for ever. A wrong date is not guessed at.
+fn import_date(item: &Value, now: u64) -> Result<u64, Code> {
+    match item.get("created") {
+        None | Some(Value::Null | Value::Int(0)) => Ok(now),
+        Some(Value::Int(at)) => Ok((*at).min(now)),
+        Some(_) => Err("date"),
+    }
+}
+
+/// One note of an import: the new id, or why not, with the id of the note that is there already.
+fn import_one(
+    state: &mut State,
+    settings: &Settings,
+    now: u64,
+    item: &Value,
+) -> Result<u64, (Code, Option<u64>)> {
+    let shape = |_| ("shape", None);
+    let refused = |reason| (reason, None);
+    let draft = Draft {
+        text: string(item, "text").map_err(shape)?,
+        group: optional_string(item, "group").map_err(shape)?,
+        person: optional_string(item, "person").map_err(shape)?,
+    };
+    let at = import_date(item, now).map_err(refused)?;
+    let text = note_text(draft.text, settings.limits.text).map_err(refused)?;
+    // The text counts as the message the note came from: by it a repeat of the import knows the
+    // note, also after an edit, and knows that it was removed. A note the model made of a message
+    // with this text may say something else.
+    let key = fingerprint(&text);
+    let taken = |note: &&Note| note.imported() && note.message == key;
+    if let Some(note) = state.notes.iter().find(taken) {
+        return Err(("known", Some(note.id)));
+    }
+    if state.is_forgotten(&key) {
+        return Err(("forgotten", None));
+    }
+    if let Some(id) = known(state, &text, None) {
+        return Err(("known", Some(id)));
+    }
+    let id = take_id(state, settings.limits.notes).map_err(refused)?;
+    state.insert(Note {
+        message: key,
+        ..new_note(settings, id, text, &draft, at)
+    });
+    Ok(id)
+}
+
+/// Take in notes the app already has. Nothing goes to the log: so many entries would push out the
+/// changes that the person may still want to undo.
+fn import(state: &mut State, input: &Value, settings: &Settings, now: u64) -> Result<Fields, Code> {
+    let items = list(input, "notes")?;
+    if items.len() > IMPORT_CAP {
+        return Err("input");
+    }
+    let results = items.iter().map(|item| {
+        let (id, reason) = match import_one(state, settings, now, item) {
+            Ok(id) => (Some(id), None),
+            Err((reason, id)) => (id, Some(reason)),
+        };
+        object([("id", id.into()), ("reason", reason.into())])
+    });
+    Ok(vec![("results", Value::Arr(results.collect()))])
+}
+
 /// Run an operation on the record and give the record back with when it is next due.
 pub fn run(operation: &str, input: &Value) -> Result<Fields, Code> {
     let now = now(input)?;
@@ -525,6 +631,7 @@ pub fn run(operation: &str, input: &Value) -> Result<Fields, Code> {
             state.forget(&message);
             vec![changes_field("changes", &[change])]
         }
+        "import" => import(&mut state, input, &settings, now)?,
         "drop" => drop_conversations(&mut state, input, now)?,
         "clear" => {
             state.notes.clear();
@@ -547,5 +654,7 @@ pub fn run(operation: &str, input: &Value) -> Result<Fields, Code> {
     Ok(fields)
 }
 
+#[cfg(test)]
+mod import_tests;
 #[cfg(test)]
 mod tests;
