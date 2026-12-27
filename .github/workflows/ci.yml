@@ -21,6 +21,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
       # rust-toolchain.toml pins the compiler and the wasm target.
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo fmt --check
@@ -28,6 +32,27 @@ jobs:
       - run: cargo test
       - run: cargo build --release --target wasm32-unknown-unknown
       - run: node --test "js/*.test.js"
+      # The race detector needs cgo, which every runner has; the wrapper itself is built without it below.
+      - name: Go wrapper
+        working-directory: go
+        shell: bash
+        env:
+          CGO_ENABLED: 1
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+          go vet ./...
+          go test -race ./...
+          go run ./example
+      - name: Go wrapper without cgo, and its only dependency
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: go
+        run: |
+          go mod tidy -diff
+          CGO_ENABLED=0 go test ./...
+          CGO_ENABLED=0 GOARCH=arm64 go build ./...
+          if go list -m all | tail -n +2 | grep -vE '^(github.com/tetratelabs/wazero|golang.org/x/sys) '; then
+            echo "go.mod may name only wazero and what it needs"; exit 1
+          fi
       - name: Types match the code
         if: matrix.os == 'ubuntu-latest'
         run: npx --yes -p typescript@5.9 tsc -p js

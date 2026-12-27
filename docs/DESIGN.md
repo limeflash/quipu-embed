@@ -226,17 +226,20 @@ second process. The core and the JavaScript wrapper stay without dependencies.
   one had: a random number for every save is enough.
 - **After the answer.** Counters and cleaning run in `Options.Background` when it is given (an app starts a goroutine it
   waits for before it closes the database), otherwise before the call returns. They do not stop when the caller's context
-  is cancelled, and are given five seconds.
+  is cancelled, and are given five seconds. Without `Background`, a store whose `Count` ignores its context can hold the
+  answer up, which no limit prevents.
 - **Time zone** is a `*time.Location`, UTC by default: a server may know only an offset, and a static program may have no
   zone database.
 - **`Notes.Add` can go without the model** (`AddOptions.NoModel`), for notes moved from elsewhere and for an assistant
   that saves a note with a tool. The note gets the fallback group. JavaScript has no such option yet.
 - **The core.** Bytes of the `.wasm` come from the app, are compiled on the first call and kept until `Close`. A compile
   that failed is tried again on the next call. An instance serves one call at a time, so there are up to four, made when needed; a caller waiting for one
-  can be cancelled. An instance has at most 64 MiB. After a trap, a pointer outside the memory or a reply that is not what
-  the call gives, the instance is thrown away and the call is `core`. A call that has begun is not interrupted: the check
+  can be cancelled. An instance has at most 64 MiB. After a trap, a pointer outside the memory or a reply that is not a
+  JSON object, the instance is thrown away and the call is `core`. A call that has begun is not interrupted: the check
   wazero needs for that makes every call three to five times slower.
 - A panic in the app's store or model becomes `store` or `model`: they run in goroutines the app cannot guard.
+- **Statistics as JSON** keep the names of JavaScript, with two differences: failures are in `failed` by code
+  (`{"failed":{"model":1}}`) instead of `failed_model`, and `people` is left out when it is zero.
 - `quipuembed/embedtest` is the store in memory and the scripted model.
 
 **Projects are kept apart** by the store: a `Memory` knows one store, and nothing is shared between two of them. An app
