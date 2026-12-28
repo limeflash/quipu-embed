@@ -1,8 +1,8 @@
 //! The rules of "Import": notes the app already has, taken in without the model.
 
 use crate::{
+    fixture::{Memory, column, error, quoted, reasons},
     json::{self, Value},
-    testing::{Memory, column, error, quoted, reasons},
     text::fingerprint,
 };
 

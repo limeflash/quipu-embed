@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 
 use crate::{
-    Code, Fields,
+    Fields, Reason,
     json::{Value, object},
     state::{Limits, Note, State, now, string},
     text::flatten,
@@ -55,7 +55,7 @@ pub fn choose<'a>(notes: &'a [Note], message: &str, budget: usize) -> Vec<&'a No
     chosen
 }
 
-pub fn recall(input: &Value) -> Result<Fields, Code> {
+pub fn recall(input: &Value) -> Result<Fields, Reason> {
     let mut state = State::parse(input.get("state"))?;
     let stale = state.prune(now(input)?);
     let message = string(input, "message")?;
@@ -88,8 +88,8 @@ pub fn recall(input: &Value) -> Result<Fields, Code> {
 mod tests {
     use super::HEADER;
     use crate::{
+        fixture::{Memory, column},
         json::Value,
-        testing::{Memory, column},
     };
 
     fn films() -> Memory {

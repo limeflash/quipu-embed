@@ -7,6 +7,10 @@ One number for the core and the wrappers. What a core and a wrapper promise each
 
 Contract 1. Reads and writes record format 1, as before.
 
+- **A native API for programs in Rust**, for example a desktop app: `Memory` over a `Store` of the app, with types instead of
+  JSON and without WebAssembly. `learn` takes two steps, and the app calls its model between them as it likes. The module
+  `testing` has a store in memory, a scripted model and `check_store`, which checks the app's own store. Rust 1.100 or later, no
+  dependencies. docs/DESIGN.md, "Native API (Rust)".
 - The app's model also gets `schema`, a JSON schema of the reply: in JavaScript `model({system, user, schema, signal})`, in Go
   `ModelRequest.Schema`. llama-server and APIs with structured output can hold a model to it. An app that does not look
   at it notices nothing, and the text for the model is the same. In the core it is the argument `"schema":true` of

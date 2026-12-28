@@ -1,110 +1,156 @@
-//! A memory for the unit tests: it keeps the state between calls, as an app would.
+//! Trying it without a database and a model: a store in memory, a scripted model and a check of the
+//! app's own [`Store`]. The rules are the real ones.
+#![warn(missing_docs)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::indexing_slicing,
+    clippy::string_slice
+)]
 
-use crate::json::{self, Value};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
-/// The error of a request that must fail.
-pub fn error(request: &str) -> String {
-    let reply = json::parse(&crate::call(request)).unwrap();
-    assert_eq!(reply.get("ok"), Some(&false.into()), "{request}");
-    let code = reply.get("error").and_then(Value::as_str);
-    code.unwrap().to_owned()
+use crate::{CounterRow, CountsQuery, ModelReply, ModelRequest, Record, Store, StoreError};
+
+mod check;
+
+pub use check::check_store;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The strings and numbers under `key` in each item of the list `list`.
-pub fn column(value: &Value, list: &str, key: &str) -> Vec<String> {
-    let items = value.get(list).and_then(Value::as_array).unwrap();
-    items
-        .iter()
-        .map(|item| match item.get(key) {
-            Some(Value::Str(text)) => text.clone(),
-            Some(Value::Int(number)) => number.to_string(),
-            other => format!("{other:?}"),
-        })
-        .collect()
+/// Keeps records and counters in memory.
+#[derive(Debug, Default)]
+pub struct MemoryStore {
+    data: Mutex<Data>,
 }
 
-/// Why the changes of a reply were refused.
-pub fn reasons(reply: &Value) -> Vec<String> {
-    column(reply, "refused", "reason")
+#[derive(Debug, Default)]
+struct Data {
+    records: HashMap<String, (Record, Option<u64>)>,
+    /// By day and person.
+    rows: BTreeMap<(String, String), BTreeMap<String, u64>>,
+    /// Never used again, so that a record made anew is not taken for the old one.
+    revision: i64,
 }
 
-pub fn quoted(text: &str) -> String {
-    json::to_string(&text.into())
+impl MemoryStore {
+    /// An empty store.
+    pub fn new() -> MemoryStore {
+        MemoryStore::default()
+    }
 }
 
-pub struct Memory {
-    pub state: Value,
-    pub now: u64,
-    /// Added to every request: `rules`, `people`, `limits`.
-    pub settings: String,
+impl Store for MemoryStore {
+    fn load(&self, user: &str) -> Result<Option<Record>, StoreError> {
+        let data = lock(&self.data);
+        Ok(data.records.get(user).map(|(record, _)| record.clone()))
+    }
+
+    fn save(
+        &self,
+        user: &str,
+        text: &str,
+        rev: Option<i64>,
+        purge_at: Option<u64>,
+    ) -> Result<bool, StoreError> {
+        let mut data = lock(&self.data);
+        if data.records.get(user).map(|(record, _)| record.rev) != rev {
+            return Ok(false);
+        }
+        data.revision += 1;
+        let record = Record {
+            data: text.to_owned(),
+            rev: data.revision,
+        };
+        data.records.insert(user.to_owned(), (record, purge_at));
+        Ok(true)
+    }
+
+    fn due(&self, now: u64, limit: usize) -> Result<Vec<String>, StoreError> {
+        let data = lock(&self.data);
+        let mut due: Vec<_> = data
+            .records
+            .iter()
+            .filter_map(|(user, (_, at))| Some((at.filter(|at| *at <= now)?, user)))
+            .collect();
+        due.sort_unstable();
+        let users = due.into_iter().take(limit);
+        Ok(users.map(|(_, user)| user.clone()).collect())
+    }
+
+    fn count(&self, user: &str, day: &str, counters: &[(String, u64)]) -> Result<(), StoreError> {
+        let mut data = lock(&self.data);
+        let row = data.rows.entry((day.to_owned(), user.to_owned()));
+        let row = row.or_default();
+        for (name, value) in counters {
+            let sum = row.entry(name.clone()).or_default();
+            *sum = sum.saturating_add(*value);
+        }
+        Ok(())
+    }
+
+    fn counts(&self, query: &CountsQuery) -> Result<Vec<CounterRow>, StoreError> {
+        let data = lock(&self.data);
+        let rows = data.rows.iter().filter(|((day, user), _)| {
+            query.user.as_ref().is_none_or(|wanted| wanted == user)
+                && (&query.from..=&query.to).contains(&day)
+        });
+        let rows = rows.map(|((day, user), counters)| CounterRow {
+            user: user.clone(),
+            day: day.clone(),
+            counters: counters.clone().into_iter().collect(),
+        });
+        Ok(rows.collect())
+    }
+
+    fn forget(&self, user: &str) -> Result<(), StoreError> {
+        let mut data = lock(&self.data);
+        data.records.remove(user);
+        data.rows.retain(|(_, other), _| other != user);
+        Ok(())
+    }
 }
 
-impl Memory {
-    pub fn new() -> Memory {
-        Memory {
-            state: Value::Null,
-            now: 1_000,
-            settings: String::new(),
+/// Gives the replies it was told to, in order; after the last one it finds nothing new.
+#[derive(Debug, Default)]
+pub struct ScriptedModel {
+    script: Mutex<Script>,
+}
+
+#[derive(Debug, Default)]
+struct Script {
+    replies: VecDeque<ModelReply>,
+    requests: Vec<ModelRequest>,
+}
+
+impl ScriptedModel {
+    /// A model with these replies.
+    pub fn new<R: Into<ModelReply>>(replies: impl IntoIterator<Item = R>) -> ScriptedModel {
+        ScriptedModel {
+            script: Mutex::new(Script {
+                replies: replies.into_iter().map(Into::into).collect(),
+                requests: Vec::new(),
+            }),
         }
     }
 
-    /// Call the core. `fields` are the other members of the request, as JSON text. A state in
-    /// the reply replaces the one kept.
-    pub fn call(&mut self, operation: &str, fields: &str) -> Value {
-        let mut request = format!(
-            r#"{{"do":"{operation}","now":{},"state":{}"#,
-            self.now,
-            json::to_string(&self.state)
-        );
-        for part in [self.settings.as_str(), fields] {
-            if !part.is_empty() {
-                request.push(',');
-                request.push_str(part);
-            }
-        }
-        request.push('}');
-        let reply = json::parse(&crate::call(&request)).unwrap();
-        if let Some(state) = reply.get("state") {
-            self.state = state.clone();
-        }
-        reply
+    /// Takes the next reply.
+    pub fn ask(&self, request: &ModelRequest) -> ModelReply {
+        let mut script = lock(&self.script);
+        script.requests.push(request.clone());
+        let reply = script.replies.pop_front();
+        reply.unwrap_or_else(|| r#"{"said":[],"changes":[]}"#.into())
     }
 
-    pub fn add(&mut self, text: &str) -> Value {
-        self.call("add", &format!(r#""text":{}"#, quoted(text)))
-    }
-
-    /// `apply` an answer with these changes, as if the model saw the state as it is now.
-    pub fn learn(&mut self, message: &str, changes: &str) -> Value {
-        let seen = self.state.clone();
-        self.learn_seen(&seen, "c1", message, changes)
-    }
-
-    pub fn learn_seen(&mut self, seen: &Value, from: &str, message: &str, changes: &str) -> Value {
-        let answer = format!(r#"{{"said":[],"changes":[{changes}]}}"#);
-        let fields = format!(
-            r#""message":{},"answer":{},"seen":{},"from":{}"#,
-            quoted(message),
-            quoted(&answer),
-            json::to_string(seen),
-            quoted(from)
-        );
-        self.call("apply", &fields)
-    }
-
-    pub fn undo(&mut self, numbers: &str) -> Value {
-        self.call("undo", &format!(r#""n":[{numbers}]"#))
-    }
-
-    /// One member of every note.
-    pub fn notes(&self, key: &str) -> Vec<String> {
-        match self.state.get("notes") {
-            Some(_) => column(&self.state, "notes", key),
-            None => Vec::new(),
-        }
-    }
-
-    pub fn texts(&self) -> Vec<String> {
-        self.notes("text")
+    /// What it was asked so far: the first request got the first reply.
+    pub fn requests(&self) -> Vec<ModelRequest> {
+        lock(&self.script).requests.clone()
     }
 }

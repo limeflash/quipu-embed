@@ -17,6 +17,7 @@ The film, 80 seconds: [English](https://github.com/limeflash/quipu-embed/release
   anything that looks like a password.
 - **Statistics without text.** Ready numbers for the person and for the owner of the app.
 - **Small.** One WebAssembly file and a thin wrapper for JavaScript, with no dependencies, or for Go, with one.
+  A program in Rust links the core itself.
 
 ## Use
 
@@ -78,6 +79,46 @@ go get github.com/limeflash/quipu-embed/go@v0.3.1
 
 To try it with no key and no database, build the core as above and run `go run ./example` in `go/`.
 The package `embedtest` has a store in memory and a scripted model for your own tests.
+
+## Use from Rust
+
+```toml
+[dependencies]
+quipu-embed = { git = "https://github.com/limeflash/quipu-embed", tag = "v0.4.0" }
+```
+
+```rust
+let memory = Memory::new(store, Options { rules, ..Options::default() });
+let mine = memory.user("me")?;
+
+// Before the answer: what the assistant should know. It never fails the answer; the reason is in `error`.
+let recalled = mine.recall(&message);
+
+// Beside the answer, on a thread or a task of your own: what is worth remembering.
+if let Prepared::Ask(learning) = mine.prepare_learn(LearnInput { message, before, from, people }) {
+    let reply = ask_model(learning.request()); // your own call: system, user, schema
+    let learned = learning.apply(reply);
+}
+
+// "Undo" under the answer.
+let result = mine.undo(&numbers)?;
+```
+
+The core is linked in: no WebAssembly, no dependencies, no async runtime. `Store` is a trait of six methods;
+[docs/DESIGN.md](docs/DESIGN.md#store) has the statements for SQLite. It needs Rust 1.100.
+
+- To cancel a learn, drop `learning`: nothing is written. Set your own limit of time on the model.
+- Give `Options::background`, or every `recall` writes to the store before it returns.
+- Call `memory.purge(0)` on a background thread when the app starts, and once a day.
+- With `panic = "abort"` a defect of the core would end your app instead of being an error. The tests run it that way too.
+
+To try it with no key and no database: `cargo run --example assistant`. The module `testing` has a store in memory, a
+scripted model and `check_store`, a check of your own `Store`.
+
+## Learn only from what the person writes to the assistant
+
+In every language: never give `learn` a transcript of a call or a meeting, an email or a document. Other people speak there, and
+their words would become notes about this person.
 
 ## Bring the notes you already have
 

@@ -1,6 +1,8 @@
 // Records of the previous release read by the core of now, and the other way round. Run by
-// scripts/compat.sh, which builds the previous core.
+// scripts/compat.sh, which builds the previous core. The same for the native API, through the program in
+// consumer/. The wrappers save the text of the core as it is, so a core stands for them here.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createCore } from './core.js';
@@ -126,4 +128,43 @@ test('the core of now reads what the previous one wrote', options, async () => {
 
 test('the previous core reads what the core of now writes', options, async () => {
   await compare(await load(currentPath), await load(previousPath));
+});
+
+const native = { skip: process.env.QUIPU_EMBED_CONSUMER ? false : 'run scripts/compat.sh' };
+
+/** The lines that the program in consumer/ prints. */
+function consumer(command, input = '') {
+  const run = spawnSync(process.env.QUIPU_EMBED_CONSUMER, [command], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.trimEnd().split('\n').map(line => line.trimEnd());
+}
+
+test('the native API reads what each core wrote', native, async () => {
+  for (const path of [previousPath, currentPath]) {
+    const core = await load(path);
+    const records = await recordsOf(core);
+    const lines = consumer('read', records.map(({ now, state }) => JSON.stringify({ now, state })).join('\n'));
+    assert.equal(lines.length, 2 * records.length);
+    for (const [index, { step, now, state }] of records.entries()) {
+      const [read, added] = lines.slice(2 * index);
+      assert.equal(read, JSON.stringify(state), step);
+      // The whole record is what the core makes of the same change.
+      const same = await ask(core, { do: 'add', text: 'Любит вестерны', people: [], state, now });
+      assert.equal(added, JSON.stringify(same.state), step);
+    }
+  }
+});
+
+test('each core reads what the native API wrote', native, async () => {
+  const lines = consumer('records');
+  assert.equal(lines.length, 9);
+  for (const path of [previousPath, currentPath]) {
+    const core = await load(path);
+    for (const line of lines) {
+      const { now, state } = JSON.parse(line);
+      const read = await ask(core, { do: 'prune', state, now });
+      assert.equal(JSON.stringify({ now, state: read.state }), line);
+      assert.equal(read.changed, false);
+    }
+  }
 });

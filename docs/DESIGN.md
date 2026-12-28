@@ -364,7 +364,7 @@ the id of the person. The core keeps nothing between calls.
 
 For a program in Rust, for example a desktop app with one user and SQLite. It does what the Go wrapper does, with the
 same names, codes, limits of notes and counters; everything in the sections above holds unless this one says otherwise.
-The core is linked in: no WebAssembly, no `.wasm` to carry. *Designed for 0.4.0, not built yet.*
+The core is linked in: no WebAssembly, no `.wasm` to carry. Since 0.4.0.
 
 ```toml
 quipu-embed = { git = "https://github.com/limeflash/quipu-embed", tag = "v0.4.0" }   # Rust 1.100 or later
@@ -373,7 +373,8 @@ quipu-embed = { git = "https://github.com/limeflash/quipu-embed", tag = "v0.4.0"
 ```rust
 let memory = Memory::new(store, Options { rules, ..Options::default() });   // Clone, Send + Sync
 let m = memory.user("me")?;                                  // an empty id is an error
-let recalled = m.recall(message);                            // block, used, total, error
+let asked = memory.asks(&message);                           // the person asks to remember or to forget
+let recalled = m.recall(&message);                           // block, used, total, error
 
 match m.prepare_learn(LearnInput { message, before, from, people }) {
     Prepared::Ask(learning) => {                             // Send + 'static: may go to another thread
@@ -388,9 +389,8 @@ let notes = m.notes().list()?;                               // add, prepare_add
 let changes = m.drop_conversations(&["c42"])?;
 let on = m.enabled()?;
 m.set_enabled(false, true)?;                                 // the second: also remove every note
-let stats = m.stats(&Period { from, to, by: By::Day })?;
+let stats = m.stats(&Period { from, to, by: Step::Day })?;
 m.forget()?;
-let asked = memory.asks(message);
 let purged = memory.purge(100)?;                             // cleaned, failed, more
 ```
 
@@ -417,7 +417,7 @@ This API is left out of `wasm32-unknown-unknown`, which has no clock, so the `.w
 
 ### From types to the core
 
-The API fills the tree that the core's JSON is parsed into and calls the same entry (`run`) with it, then reads the
+The API fills the tree that the core's JSON is parsed into and calls the same entry (`answer`) with it, then reads the
 types from the tree of the reply. It makes no text of the request or the reply; only the record is text, because the store
 keeps text. So there is one entry for every language, no rule is written twice, and the shared cases and the test
 with broken requests cover it. Calling the functions behind it with types would save little. Measured with 200 notes
@@ -430,6 +430,15 @@ through `call`, which does make the text both ways, so this is the upper bound (
 | `apply` | 2.3 ms | 8.6 ms |
 | of it, parsing the text of a record once | 0.3 ms | 0.4 ms |
 
+Through this API, with `MemoryStore`, on the same desktop, 199 other notes of the same lengths (median of 200). A database adds
+its own time:
+
+| | Notes of 60 characters (record 56 KB) | Notes of 400 (159 KB) |
+|---|---|---|
+| `recall` | 1.2 ms | 4.6 ms |
+| `prepare_learn` | 1.2 ms | 4.8 ms |
+| `apply` | 1.3 ms | 4.1 ms |
+
 ### Learn in two steps
 
 `prepare_learn` reads the record and gives the request. The app calls its model as it likes: blocking, async, with its own
@@ -439,15 +448,13 @@ the record that was shown included.
 - **Dropped, it writes nothing**, neither a note nor a counter. This is how an app cancels. Once `apply` has begun it runs
   to its end; it is a matter of milliseconds, and what it did can be undone.
 - `learning.failed(code, tokens)` instead of `apply` counts a model that failed (`Code::Model`), ran out of time
-  (`Code::Timeout`) or was cancelled (`Code::Aborted`). Calling it is optional.
+  (`Code::Timeout`) or was cancelled (`Code::Aborted`). Any other code counts as `Code::Model`. Calling it is optional.
 - Both take the `Learning` by value: one answer is applied once.
-- **A `Learning` lives one hour.** In Go the limit of time bounds it; here an app could keep one for a week. Later than an
-  hour after `prepare_learn`, `apply` changes nothing and says `timeout`. The time is that of `Options::now`, so sleep of the computer
+- **A `Learning` lives one hour.** In Go the limit of time bounds it; here an app could keep one for a week. When `apply` is called later than an hour after `prepare_learn`, it changes nothing and says `timeout`. The time is that of `Options::now`, so sleep of the computer
   counts, and a clock that was set back by more than an hour ends it as well. What this keeps out:
   - What `clear`, `drop_conversations` and `set_enabled` did stands for ever: `epoch` only grows and is in the record.
-  - After `forget` there is no record and no `epoch`. The `Memory` remembers, while the program runs, that it forgot this person, and a
-    `Learning` from before writes nothing, even when a new record was begun meanwhile. A second program over the same
-    database does not know that.
+  - After `forget` there is no record and no `epoch`. The `Memory` remembers, while the program runs, that it forgot this
+    person, and a `Learning` from before writes nothing, even when a new record was begun meanwhile.
   - An undone or removed message is in `forgotten` until 200 others came after it. For its own late answer to bring a note back, the
     person would have to undo or remove notes of 200 other messages within that hour, while the same message is being learned a second time.
     Go has the same gap, within its 20 seconds.
@@ -458,6 +465,14 @@ the record that was shown included.
   model saw, and a `replace` of it is refused as `id`.
 - `clear`, `drop_conversations` and `set_enabled` win over a `learn` that began earlier (`stale`). When the record was there and is
   gone after `forget`, nothing is written.
+- **`forget` wins over everything that began before it**: a `learn`, a note by hand, an import, a switch, a counter that waits in
+  `background`. A `learn` then gives an empty result, the others the error `stale`. The look at whether the person was forgotten
+  and the save are one step: a lock is held for both, and `forget` waits for it. So a store must not call the `Memory` it serves.
+- **This holds within one `Memory`, its clones and those of `with_rules`, so in one process.** Two running copies of an app,
+  or two values of `Memory::new`, over one database do not know what the other forgot: a `learn` in one can write its note
+  as a new record after a `forget` in the other. An `Adding` in one also does not know of a `clear` in the other. The rest is
+  safe between processes, because the store compares revisions and the record itself says what was cleared, dropped or
+  switched. An app that can run twice should let only one copy run, or erase in the copy that learns.
 - `recall` and `learn` never give a `Result`: the reason is in `error`, so that `?` cannot fail an answer.
 
 **A note written by hand** has the same two steps when the model should choose its group and person:
@@ -465,7 +480,7 @@ the record that was shown included.
 the core refuses, a password for one, is an error before there is a request. An answer that cannot be read adds the note
 without a place. A dropped `Adding` writes nothing, so after a failed model the app calls `without_model()`, or the person's note
 is lost. An `Adding` lives an hour too, then both are the error `timeout`. When the person cleared or forgot everything
-after `prepare_add`, both are the error `stale`: the note was written before that. `notes().add(text, people)` never asks the model.
+after `prepare_add`, both are the error `stale`: the note was written before that. `notes().add(text)` never asks the model.
 
 ### The schema of the reply
 
@@ -530,6 +545,7 @@ For SQLite, with any binding:
 
 ```sql
 PRAGMA secure_delete = ON;   -- else the text of a removed note stays in free pages of the file
+PRAGMA journal_mode = WAL;   -- or one connection for all threads; else writers may get "database is locked"
 PRAGMA busy_timeout = 1000;
 
 CREATE TABLE memory (user TEXT PRIMARY KEY, data TEXT NOT NULL, rev INTEGER NOT NULL, purge_at INTEGER);
@@ -545,6 +561,9 @@ SELECT user FROM memory WHERE purge_at <= :now ORDER BY purge_at LIMIT :limit;
 -- count, for each counter, in one transaction
 INSERT INTO memory_count VALUES (:user, :day, :name, :value)
   ON CONFLICT DO UPDATE SET value = value + excluded.value;
+-- counts; a CounterRow for each row will do, or one for each user and day
+SELECT user, day, name, value FROM memory_count
+  WHERE day BETWEEN :from AND :to AND (:user IS NULL OR user = :user);
 ```
 
 With a write-ahead log the old text also stays in the `-wal` file until a checkpoint. Backups are the app's business.
@@ -560,16 +579,17 @@ With a write-ahead log the old text also stays in the `-wal` file until a checkp
   to the disk before the answer begins**. A desktop app should give a `background`
   (`Fn(Box<dyn FnOnce() + Send>)`), one that hands the job to a thread of its own, as the example does. What fails there is ignored, and a job lost when the app closes loses numbers, never notes.
 - **Codes** are one enum, `Code`, `#[non_exhaustive]`, with `Other(String)` for one that this version does not know,
-  such as a counter `failed_<code>` that a later version wrote. `Error` has `code()` and the store's error as its `source()`; it never
-  holds the text of a note, a message or an answer.
+  such as a counter `failed_<code>` that a later version wrote. `Error` has `code()` and the store's error as its `source()`. Printed,
+  with `{:?}` too, it shows only the code: what a store says may hold anything.
 - **The day** of the statistics is that of UTC, or of `Options::utc_offset`, a function from a time to minutes, because the
   standard library knows no time zones. `Options::now` replaces the clock.
-- **Rules** are one value for a `Memory`. An app with rules that differ makes several over the same `Arc` store.
+- **Rules** are one value for a `Memory`. An app with rules that differ makes others with
+  `memory.with_rules(&rules)`: they share the store and what is known of `forget`.
 - **No statistics of the owner** (`Admin`): there is one user. `CountsQuery::user` is already an `Option`, so they can come
   later without a change to `Store`.
 - **Contract and version** need no check: the core is part of the program. `memory.version()` gives them all the same.
-- Structs the app fills in (`Options`, `Rules`, `Limits`, `LearnInput`, `ImportNote`) have a `Default`. Write
-  `..Default::default()`: a new field in them is not counted as a breaking change. Structs it reads are `#[non_exhaustive]`.
+- Structs the app fills in (`Options`, `Rules`, `Group`, `Person`, `Limits`, `LearnInput`, `ModelReply`, `Tokens`, `ImportNote`, `Period`) have a `Default`. Write
+  `..Default::default()`: a new field in them is not counted as a breaking change. Structs and enums it reads are `#[non_exhaustive]`, but for `Prepared`, which has two outcomes and no third.
 
 **Learn only from what the person writes to the assistant.** Never give `learn` a transcript of a call or a meeting, an
 email or a document: other people speak there, a quote of theirs passes the check, and it becomes a note about this person.
@@ -587,7 +607,7 @@ panic of the core into the code `core`. With `abort` it ends the app, so it is a
   that clippy calls possible panics (29 of arithmetic, 29 of indexing and slicing). They are left as they are, under the tests: this proves less than
   a core without them, but rewriting it is a risk of its own.
 
-A panic in the app's store passes through to the caller. No lock is held then, so the `Memory` can still be used.
+A panic in the app's store passes through to the caller. The lock around a save does not stay broken, so the `Memory` can still be used.
 
 ### Tests and example
 
@@ -599,10 +619,11 @@ A panic in the app's store passes through to the caller. No lock is held then, s
   lost when many threads save at once.
 - `examples/assistant.rs`: recall before the answer, learn after it on a background thread, then undo. It needs neither a
   model nor a database.
-- **A small program outside the workspace** depends on the package as an app does. CI builds and runs it on Linux, macOS and
-  Windows, with unwinding and with `panic = "abort"`, in debug and release, and looks for `qe_` among its symbols.
-- **Records between the languages**: `scripts/compat.sh` also gives records written by JavaScript, Go and earlier cores to
-  this API and back, and compares the contents.
+- **A small program outside the workspace**, `consumer/`, depends on the package as an app does. CI builds and runs it on Linux, macOS and
+  Windows, with unwinding and with `panic = "abort"`, in debug and release, and looks for `qe_alloc`, `qe_call` and `qe_out` among its symbols (`scripts/consumer.sh`).
+- **Records between the languages**: `scripts/compat.sh` also gives this API the records that the core of now and each earlier
+  one wrote, and gives them its own, and compares the texts. The wrappers for JavaScript and Go save the text of the core as it
+  is, so this covers their records too.
 
 ### Still to be measured
 
@@ -610,8 +631,7 @@ Before the release, and written here:
 
 - `learn` with Gemma 4 E2B, Gemma 4 E4B and Qwen3.5 4B, in Russian and in English, with the schema and without: replies
   that could be read, facts kept, needless notes, changes that were right;
-- `limits.block` for a model with a small context: 6000 characters are the default, chosen for large models;
-- the table above again, through this API.
+- `limits.block` for a model with a small context: 6000 characters are the default, chosen for large models.
 
 ## Versions
 

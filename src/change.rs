@@ -1,7 +1,7 @@
 //! Every operation that gives the record back: what the model proposes and what the person does.
 
 use crate::{
-    Code, Fields,
+    Fields, Reason,
     json::{self, MAX_NUMBER, Value, object},
     state::{
         By, Note, Operation, Settings, State, changed_at, list, now, number, optional_string,
@@ -94,7 +94,7 @@ fn known(state: &State, text: &str, except: Option<u64>) -> Option<u64> {
 }
 
 /// The id of one more note, when there is room for it.
-fn take_id(state: &mut State, limit: usize) -> Result<u64, Code> {
+fn take_id(state: &mut State, limit: usize) -> Result<u64, Reason> {
     let id = state.next;
     if state.notes.len() >= limit || id >= MAX_NUMBER {
         return Err("full");
@@ -127,7 +127,7 @@ fn add(
     now: u64,
     draft: Draft,
     origin: Origin,
-) -> Result<Change, Code> {
+) -> Result<Change, Reason> {
     let text = note_text(draft.text, settings.limits.text)?;
     // The quote is stored too, and it is the whole sentence around what the model took.
     if secret(origin.quote) {
@@ -181,7 +181,7 @@ fn replace(
     index: usize,
     draft: Draft,
     origin: Origin,
-) -> Result<Change, Code> {
+) -> Result<Change, Reason> {
     let text = note_text(draft.text, settings.limits.text)?;
     if secret(origin.quote) {
         return Err("secret");
@@ -218,7 +218,7 @@ fn replace(
 }
 
 /// A correction by hand: only the text and, when given, the group. No `before` is set.
-fn edit(state: &mut State, input: &Value, settings: &Settings, now: u64) -> Result<Change, Code> {
+fn edit(state: &mut State, input: &Value, settings: &Settings, now: u64) -> Result<Change, Reason> {
     let id = number(input, "id")?;
     let raw = string(input, "text")?;
     let group = match input.get("group") {
@@ -286,7 +286,7 @@ impl Answer<'_> {
     }
 
     /// Check one proposal of the model against the message and the record, then make it.
-    fn take(&self, state: &mut State, proposal: &Value) -> Result<Change, Code> {
+    fn take(&self, state: &mut State, proposal: &Value) -> Result<Change, Reason> {
         if self.stale {
             return Err("stale");
         }
@@ -347,7 +347,7 @@ impl Answer<'_> {
     }
 
     /// The person asked to remember and the model did not: keep their own sentence.
-    fn keep(&self, state: &mut State, sentence: usize, rest: &str) -> Result<Change, Code> {
+    fn keep(&self, state: &mut State, sentence: usize, rest: &str) -> Result<Change, Reason> {
         if self.stale {
             return Err("stale");
         }
@@ -365,11 +365,16 @@ impl Answer<'_> {
     }
 }
 
-fn refusal(key: &'static str, value: u64, reason: Code) -> Value {
+fn refusal(key: &'static str, value: u64, reason: Reason) -> Value {
     object([(key, value.into()), ("reason", reason.into())])
 }
 
-fn apply(state: &mut State, input: &Value, settings: &Settings, now: u64) -> Result<Fields, Code> {
+fn apply(
+    state: &mut State,
+    input: &Value,
+    settings: &Settings,
+    now: u64,
+) -> Result<Fields, Reason> {
     let message = string(input, "message")?;
     let reply = string(input, "answer")?;
     let seen = State::parse(Some(input.get("seen").ok_or("input")?))?;
@@ -424,7 +429,7 @@ fn apply(state: &mut State, input: &Value, settings: &Settings, now: u64) -> Res
 }
 
 /// Take back one change of the log.
-fn undo_one(state: &mut State, n: u64, limit: usize) -> Result<Change, Code> {
+fn undo_one(state: &mut State, n: u64, limit: usize) -> Result<Change, Reason> {
     let at = state.log.iter().position(|entry| entry.n == n);
     let at = at.ok_or("gone")?;
     let entry = state.log[at].clone();
@@ -468,11 +473,11 @@ fn undo_one(state: &mut State, n: u64, limit: usize) -> Result<Change, Code> {
     Ok(Change::new(n, entry.operation, &undone, entry.by()))
 }
 
-fn undo(state: &mut State, input: &Value, settings: &Settings) -> Result<Fields, Code> {
+fn undo(state: &mut State, input: &Value, settings: &Settings) -> Result<Fields, Reason> {
     let mut numbers = list(input, "n")?
         .iter()
         .map(|item| item.as_number().ok_or("input"))
-        .collect::<Result<Vec<u64>, Code>>()?;
+        .collect::<Result<Vec<u64>, Reason>>()?;
     // The newest first: an older change cannot be undone while a newer one stands on it.
     numbers.sort_unstable();
     numbers.dedup();
@@ -491,7 +496,7 @@ fn undo(state: &mut State, input: &Value, settings: &Settings) -> Result<Fields,
 }
 
 /// Take out everything that came from these conversations, for good.
-fn drop_conversations(state: &mut State, input: &Value, now: u64) -> Result<Fields, Code> {
+fn drop_conversations(state: &mut State, input: &Value, now: u64) -> Result<Fields, Reason> {
     let mut conversations = Vec::new();
     for item in list(input, "from")? {
         conversations.push(item.as_str().ok_or("input")?);
@@ -530,7 +535,7 @@ fn drop_conversations(state: &mut State, input: &Value, now: u64) -> Result<Fiel
 
 /// When an imported note was made. A date that is not known is now, and so is one still to come: a
 /// note from the future would stay the latest for ever. A wrong date is not guessed at.
-fn import_date(item: &Value, now: u64) -> Result<u64, Code> {
+fn import_date(item: &Value, now: u64) -> Result<u64, Reason> {
     match item.get("created") {
         None | Some(Value::Null | Value::Int(0)) => Ok(now),
         Some(Value::Int(at)) => Ok((*at).min(now)),
@@ -544,7 +549,7 @@ fn import_one(
     settings: &Settings,
     now: u64,
     item: &Value,
-) -> Result<u64, (Code, Option<u64>)> {
+) -> Result<u64, (Reason, Option<u64>)> {
     let shape = |_| ("shape", None);
     let refused = |reason| (reason, None);
     let draft = Draft {
@@ -578,7 +583,12 @@ fn import_one(
 
 /// Take in notes the app already has. Nothing goes to the log: so many entries would push out the
 /// changes that the person may still want to undo.
-fn import(state: &mut State, input: &Value, settings: &Settings, now: u64) -> Result<Fields, Code> {
+fn import(
+    state: &mut State,
+    input: &Value,
+    settings: &Settings,
+    now: u64,
+) -> Result<Fields, Reason> {
     let items = list(input, "notes")?;
     if items.len() > IMPORT_CAP {
         return Err("input");
@@ -594,7 +604,7 @@ fn import(state: &mut State, input: &Value, settings: &Settings, now: u64) -> Re
 }
 
 /// Run an operation on the record and give the record back with when it is next due.
-pub fn run(operation: &str, input: &Value) -> Result<Fields, Code> {
+pub fn run(operation: &str, input: &Value) -> Result<Fields, Reason> {
     let now = now(input)?;
     let mut state = State::parse(input.get("state"))?;
     let pruned = state.prune(now);
