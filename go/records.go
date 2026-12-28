@@ -67,40 +67,14 @@ func (m *Memory) load(ctx context.Context, user string) (*record, error) {
 	return &record{state, found.Rev}, nil
 }
 
-// update reads the record, lets step change it and saves what step gives, nothing for nil. When
-// someone else wrote first, all of it is done again.
-func (m *Memory) update(
-	ctx context.Context, user string, step func(*record) (*stateReply, error),
-) error {
-	for range attempts {
-		current, err := m.load(ctx, user)
-		if err != nil {
-			return err
-		}
-		write, err := step(current)
-		if err != nil {
-			return err
-		}
-		// Nothing is saved for a caller that has stopped waiting: this check, right before the
-		// save, is what keeps work that was left behind from writing.
-		if done := ctx.Err(); done != nil {
-			return stopped(done)
-		}
-		if write == nil {
-			return nil
-		}
-		var rev int64
-		if current != nil {
-			rev = current.rev
-		}
-		saved, err := guard(ctx, CodeStore, func() (bool, error) {
-			return m.store.Save(ctx, user, string(write.State), rev, write.purgeTime())
-		})
-		if err != nil || saved {
-			return err
-		}
-	}
-	return &Error{Code: CodeConflict}
+// save writes the record over the revision rev, zero for a new one. It gives false when someone else
+// wrote first. Nothing is saved for a caller that has stopped waiting: guard looks at the context
+// right before the save, which keeps work that was left behind from beginning one. A save that had
+// begun is the store's to stop.
+func (m *Memory) save(ctx context.Context, user string, write *stateReply, rev int64) (bool, error) {
+	return guard(ctx, CodeStore, func() (bool, error) {
+		return m.store.Save(ctx, user, string(write.State), rev, write.purgeTime())
+	})
 }
 
 // read gives the record as the core reads it: checked, and without what is more than a day old.
@@ -118,10 +92,10 @@ func (m *Memory) read(ctx context.Context, user string) (json.RawMessage, error)
 }
 
 // clean saves the record without old log entries. With always an unchanged one is saved too, which
-// corrects the purgeAt kept beside it. It gives false when there is no record.
-func (m *Memory) clean(ctx context.Context, user string, always bool) (bool, error) {
+// corrects the purgeAt kept beside it. It gives false when there is no record, or no longer.
+func (m *Memory) clean(ctx context.Context, w *work, always bool) (bool, error) {
 	found := false
-	err := m.update(ctx, user, func(current *record) (*stateReply, error) {
+	err := w.update(ctx, asItIs, func(current *record) (*stateReply, error) {
 		found = current != nil
 		if !found {
 			return nil, nil
@@ -135,5 +109,8 @@ func (m *Memory) clean(ctx context.Context, user string, always bool) (bool, err
 		}
 		return &pruned.stateReply, nil
 	})
+	if w.ended.Load() {
+		return false, nil
+	}
 	return found && err == nil, err
 }

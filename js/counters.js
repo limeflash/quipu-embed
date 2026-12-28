@@ -49,12 +49,12 @@ export function undoCounts(undone) {
  */
 export function createCounters({ store, dayOf, now, waitUntil }) {
   return {
-    async count(user, increments) {
-      if (Object.keys(increments).length === 0) {
+    async count(work, increments) {
+      if (Object.keys(increments).length === 0 || work.forgotten()) {
         return;
       }
       try {
-        await store.count(user, dayOf(now()), increments);
+        await store.count(work.user, dayOf(now()), increments);
       } catch {
         // Statistics never break an answer.
       }

@@ -355,12 +355,13 @@ func TestAnUndoThatUndoesNothingSavesNothing(t *testing.T) {
 
 func TestAChangeByHandIsTriedThreeTimes(t *testing.T) {
 	store := hooked()
+	f := newFixture(t, withStore(store))
+	check(t, f.user.SetEnabled(bg, true, quipuembed.EnabledOptions{}))
 	saves := 0
 	store.save = func(context.Context, string, string, int64, time.Time) (bool, error) {
 		saves++
 		return false, nil
 	}
-	f := newFixture(t, withStore(store))
 	_, err := f.user.Notes.Add(bg, "Loves westerns", quipuembed.AddOptions{NoModel: true})
 	wantCode(t, err, quipuembed.CodeConflict)
 	if saves != 3 {

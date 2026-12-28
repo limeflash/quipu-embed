@@ -284,7 +284,7 @@ func savedData(t testing.TB, store quipuembed.Store, user string) string {
 
 type saved struct {
 	On    bool              `json:"on"`
-	Epoch int               `json:"epoch"`
+	Epoch int64             `json:"epoch"`
 	Notes []quipuembed.Note `json:"notes"`
 	Log   []json.RawMessage `json:"log"`
 }
@@ -294,6 +294,14 @@ func state(t testing.TB, store quipuembed.Store, user string) saved {
 	var read saved
 	check(t, json.Unmarshal([]byte(savedData(t, store, user)), &read))
 	return read
+}
+
+// wantNoNotes accepts a record with nothing in it: a call that may write begins one.
+func wantNoNotes(t testing.TB, store quipuembed.Store, user string) {
+	t.Helper()
+	if savedData(t, store, user) != "" && len(state(t, store, user).Notes) != 0 {
+		t.Fatalf("saved %s", savedData(t, store, user))
+	}
 }
 
 // counters adds up the days of a person.

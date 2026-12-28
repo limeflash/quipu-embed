@@ -12,6 +12,7 @@ import { MemoryError, badInput } from './errors.js';
  * @typedef {import('./index.js').State} State
  * @typedef {import('./protocol.js').Context} Context
  * @typedef {import('./protocol.js').Increments} Increments
+ * @typedef {import('./protocol.js').Work} Work
  */
 
 /** @param {unknown} id */
@@ -65,26 +66,51 @@ async function sortAnswer(context, prompt, spent) {
  * @param {string} user
  */
 export function createEdits(context, user) {
-  const { records, counters, invoke, store } = context;
+  const { records, counters, invoke } = context;
 
-  /** @param {Increments} increments */
-  function count(increments) {
-    return counters.defer(counters.count(user, increments));
+  /**
+   * @param {Work} work
+   * @param {Increments} increments
+   */
+  function count(work, increments) {
+    return counters.defer(counters.count(work, increments));
   }
 
   /**
-   * One change by hand: apply it to a fresh read, save, count.
+   * One change by hand: apply it to a fresh read and save.
    *
+   * @param {Work} work
    * @param {'add' | 'edit' | 'remove' | 'drop'} operation
    * @param {Record<string, unknown>} args
-   * @param {Increments} [more]
+   * @param {boolean} [begins] whether it needs a record that is there
    */
-  async function change(operation, args, more) {
-    const changes = await records.update(user, async record => {
+  function apply(work, operation, args, begins) {
+    return records.update(work, async record => {
       const reply = await invoke(operation, record?.state ?? null, args);
       return { value: reply.changes, write: reply };
-    });
-    await count({ ...more, ...changeCounts(changes) });
+    }, { begins });
+  }
+
+  /**
+   * The same, and count it.
+   *
+   * @param {'edit' | 'remove' | 'drop'} operation
+   * @param {Record<string, unknown>} args
+   * @param {boolean} [begins]
+   */
+  async function change(operation, args, begins) {
+    return changeIn(records.start(user), operation, args, begins);
+  }
+
+  /**
+   * @param {Work} work
+   * @param {'edit' | 'remove' | 'drop'} operation
+   * @param {Record<string, unknown>} args
+   * @param {boolean} [begins]
+   */
+  async function changeIn(work, operation, args, begins) {
+    const changes = await apply(work, operation, args, begins);
+    await count(work, changeCounts(changes));
     return { changes };
   }
 
@@ -100,7 +126,7 @@ export function createEdits(context, user) {
     } catch (error) {
       const refused = error instanceof MemoryError && error.code === 'input';
       if (refused && !await invoke.canImport()) {
-        const detail = 'the core is too old for this call; nothing was changed';
+        const detail = 'the core is too old for this call; no note was changed';
         throw new MemoryError('unsupported', detail);
       }
       throw error;
@@ -115,25 +141,47 @@ export function createEdits(context, user) {
     if (typeof text !== 'string' || !Array.isArray(people)) {
       throw badInput('a note needs a text and a list of people');
     }
-    const state = (await records.load(user))?.state ?? null;
+    // Written before a `clear`, the note must not come after it.
+    const work = records.start(user, { exact: true });
+    const found = await records.find(work);
     const rules = context.rulesFor(user);
     const plain = { text, rules, people, group: '', person: '' };
     // A dry run: a note the core refuses, a password for one, must not reach the model.
-    await invoke('add', state, plain);
+    await invoke('add', found?.state ?? null, plain);
+    const state = found?.state ?? await records.create(work);
     const prompt = await invoke('sort', state, { text, rules, people, schema: true });
     const spent = { tokensIn: 0, tokensOut: 0 };
     const answer = await sortAnswer(context, prompt, spent);
-    if (answer === null) {
-      return change('add', plain, spent);
-    }
     try {
-      return await change('add', { text, rules, people, answer }, spent);
+      const changes = await place(work, plain, answer);
+      await count(work, { ...spent, ...changeCounts(changes) });
+      return { changes };
     } catch (error) {
-      if (error instanceof MemoryError && error.code === 'answer') {
-        return change('add', plain, spent);
-      }
+      // The model was paid for all the same.
+      await count(work, spent.tokensIn || spent.tokensOut ? spent : {});
       throw error;
     }
+  }
+
+  /**
+   * Adds a note where the model puts it, or without a place when its answer cannot be read.
+   *
+   * @param {Work} work
+   * @param {{ text: string, rules: unknown, people: Person[], group: string, person: string }} plain
+   * @param {string | null} answer
+   */
+  async function place(work, plain, answer) {
+    if (answer !== null) {
+      const { text, rules, people } = plain;
+      try {
+        return await apply(work, 'add', { text, rules, people, answer });
+      } catch (error) {
+        if (!(error instanceof MemoryError && error.code === 'answer')) {
+          throw error;
+        }
+      }
+    }
+    return apply(work, 'add', plain);
   }
 
   /** @type {UserMemory['notes']} */
@@ -155,13 +203,14 @@ export function createEdits(context, user) {
       if (list.length === 0) {
         return { results: [] };
       }
+      const work = records.start(user);
       const args = { notes: list.map(asSent), rules: context.rulesFor(user), people };
       // Nothing is counted: an import is the doing of neither the model nor the person.
-      const results = await records.update(user, async record => {
+      const results = await records.update(work, async record => {
         const reply = await invokeImport(record?.state ?? null, args);
         const taken = reply.results.some(result => result.reason === null);
         return { value: reply.results, write: taken ? reply : undefined };
-      });
+      }, { begins: true });
       return { results };
     },
 
@@ -170,7 +219,8 @@ export function createEdits(context, user) {
       if (typeof text !== 'string' || (group !== undefined && typeof group !== 'string')) {
         throw badInput('text and group must be strings');
       }
-      return change('edit', { id, text, group, rules: context.rulesFor(user) });
+      const work = records.start(user);
+      return changeIn(work, 'edit', { id, text, group, rules: context.rulesFor(user) });
     },
 
     async remove(id) {
@@ -179,11 +229,12 @@ export function createEdits(context, user) {
     },
 
     async clear() {
-      const removed = await records.update(user, async record => {
+      const work = records.start(user);
+      const removed = await records.update(work, async record => {
         const reply = await invoke('clear', record?.state ?? null);
         return { value: record?.state.notes.length ?? 0, write: reply };
-      });
-      await count(removed > 0 ? { edited: removed } : {});
+      }, { begins: true });
+      await count(work, removed > 0 ? { edited: removed } : {});
     },
   };
 
@@ -198,12 +249,13 @@ export function createEdits(context, user) {
       if (numbers.length === 0) {
         return { undone: [], refused: [] };
       }
-      const result = await records.update(user, async record => {
+      const work = records.start(user);
+      const result = await records.update(work, async record => {
         const reply = await invoke('undo', record?.state ?? null, { n: numbers });
         const { undone, refused } = reply;
         return { value: { undone, refused }, write: undone.length > 0 ? reply : undefined };
       });
-      await count(undoCounts(result.undone));
+      await count(work, undoCounts(result.undone));
       return result;
     },
 
@@ -212,7 +264,7 @@ export function createEdits(context, user) {
         throw badInput('drop takes a list of conversation ids');
       }
       // Saved even when no note goes: it stops a learn from one of these conversations.
-      return from.length === 0 ? { changes: [] } : change('drop', { from });
+      return from.length === 0 ? { changes: [] } : change('drop', { from }, true);
     },
 
     async enabled() {
@@ -223,7 +275,8 @@ export function createEdits(context, user) {
       if (typeof on !== 'boolean' || typeof clear !== 'boolean') {
         throw badInput('setEnabled takes true or false');
       }
-      const result = await records.update(user, async record => {
+      const work = records.start(user);
+      const result = await records.update(work, async record => {
         let state = record?.state ?? null;
         const value = {
           turned: (state?.on ?? true) !== on,
@@ -233,22 +286,16 @@ export function createEdits(context, user) {
           state = (await invoke('clear', state)).state;
         }
         return { value, write: await invoke('switch', state, { on }) };
-      });
+      }, { begins: true });
       /** @type {Increments} */
       const increments = result.removed > 0 ? { edited: result.removed } : {};
       if (result.turned) {
         increments[on ? 'turnedOn' : 'turnedOff'] = 1;
       }
-      await count(increments);
+      await count(work, increments);
     },
 
-    async forget() {
-      try {
-        await store.forget(user);
-      } catch {
-        throw new MemoryError('store');
-      }
-    },
+    forget: () => records.forget(user),
   };
 
   return edits;

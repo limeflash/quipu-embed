@@ -50,6 +50,8 @@ const dated = async user => (await user.notes.list()).map(note => [note.text, no
 test('each note is taken or refused by itself, in one load and one save', options, async () => {
   const store = watched();
   const { user, model } = real({ store });
+  await user.setEnabled(true);
+  Object.assign(store, { loads: 0, saves: 0, counts_written: 0 });
   const list = [
     { text: 'Не любит фильмы ужасов', group: 'taste', person: 'u7', created: 1000 },
     { text: 'пароль qwerty123' },
@@ -130,8 +132,11 @@ test('nothing is saved when nothing is taken, and an empty list reads nothing', 
   assert.equal(store.loads, 0);
   const { results } = await user.notes.import(notes('', 'password 1234'));
   assert.deepEqual(results.map(result => result.reason), ['text', 'secret']);
-  assert.deepEqual([store.loads, store.saves, store.counts_written], [1, 0, 0]);
-  assert.equal(await store.load('reader'), null);
+  // A record is begun before the core is asked, and no more than that.
+  assert.deepEqual([store.loads, store.saves, store.counts_written], [2, 1, 0]);
+  assert.deepEqual((await saved(store)).notes, []);
+  await user.notes.import(notes('', 'password 1234'));
+  assert.deepEqual([store.loads, store.saves, store.counts_written], [4, 1, 0]);
 });
 
 test('a list that is none, or too long, takes nothing', options, async () => {
@@ -143,7 +148,7 @@ test('a list that is none, or too long, takes nothing', options, async () => {
   await assert.rejects(user.notes.import(notes('Кино'), { people: 'Ann' }), { code: 'input' });
   const long = notes(...Array.from({ length: 201 }, (_, number) => `Заметка ${number}`));
   await assert.rejects(user.notes.import(long), { code: 'input' });
-  assert.equal(store.saves, 0);
+  assert.deepEqual((await saved(store)).notes, []);
   assert.equal((await user.notes.import(long.slice(0, 200))).results.length, 200);
 });
 
@@ -157,7 +162,7 @@ test('memory switched off takes an import and stays off', options, async () => {
 
 test('a repeat after a lost answer makes no second copy', options, async () => {
   const inner = memoryStore();
-  let lost = true;
+  let lost = false;
   const store = {
     ...inner,
     async save(...record) {
@@ -171,6 +176,8 @@ test('a repeat after a lost answer makes no second copy', options, async () => {
   };
   const { user } = real({ store });
   const list = notes('Читает стихи', 'Держит кота');
+  await user.setEnabled(true);
+  lost = true;
   await assert.rejects(user.notes.import(list), { code: 'store' });
   const { results } = await user.notes.import(list);
   assert.deepEqual(results, [{ id: 1, reason: 'known' }, { id: 2, reason: 'known' }]);
@@ -208,7 +215,8 @@ test('a conflict on the first save is tried again on a fresh read', options, asy
   const { user } = real({ store });
   const { results } = await user.notes.import(notes('Читает стихи'));
   assert.deepEqual(results, [{ id: 2, reason: null }]);
-  assert.deepEqual([store.loads, store.saves], [2, 2]);
+  // The refused save was to begin the record: the import goes on with the one that is there.
+  assert.deepEqual([store.loads, store.saves], [3, 2]);
   assert.deepEqual((await dated(user)).map(([text]) => text), ['Ходит в горы', 'Читает стихи']);
 });
 
@@ -257,12 +265,12 @@ test('a core too old for the call says so, and nothing is changed', built, async
   const store = watched();
   const { user } = real({ store, core: beforeImport() });
   await assert.rejects(user.notes.import(notes('Читает стихи')), { code: 'unsupported' });
-  assert.equal(await store.load('reader'), null);
+  assert.deepEqual((await saved(store)).notes, []);
   await user.notes.add('Держит кота');
   const before = await store.load('reader');
   await assert.rejects(user.notes.import(notes('Читает стихи')), {
-    code: 'unsupported', message: /too old for this call; nothing was changed/,
+    code: 'unsupported', message: /too old for this call; no note was changed/,
   });
   assert.deepEqual(await store.load('reader'), before);
-  assert.deepEqual([store.saves, (await counters(store)).edited], [1, 1]);
+  assert.deepEqual([store.saves, (await counters(store)).edited], [2, 1]);
 });
