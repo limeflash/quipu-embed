@@ -146,7 +146,12 @@ export interface CounterRow {
 export interface Store {
   /** Null only when there is no record. A record that cannot be read or decrypted throws. */
   load(user: string): Promise<{ data: string; rev: unknown } | null>;
-  /** False when someone else wrote first. `rev` is null for a new record. */
+  /**
+   * False when someone else wrote first. `rev` is null for a new record, and then a record that is
+   * there must stay as it is. Every save makes another `rev`, and a record made again after `forget`
+   * never gets one that an earlier record had: a random number will do, a counter that starts again
+   * at 1 will not. Without that, notes can come back after `forget`.
+   */
   save(user: string, data: string, rev: unknown, purgeAt: number | null): Promise<boolean>;
   /** The people whose `purgeAt` has come. */
   due(now: number, limit: number): Promise<string[]>;
@@ -267,8 +272,13 @@ export interface UserMemory {
   undo(numbers: number[]): Promise<{ undone: Change[]; refused: UndoRefusal[] }>;
   notes: {
     list(): Promise<Note[]>;
+    /** Null without a record. A person from whom nothing was learned may have an empty one. */
     export(): Promise<State | null>;
-    /** Writes a note by hand. The text of a removed note brings it back, as a new note. */
+    /**
+     * Writes a note by hand. The text of a removed note brings it back, as a new note. The error
+     * `stale`: notes were cleared, a conversation dropped or memory switched while the model was
+     * asked for the group. The note was not written; the call may be repeated.
+     */
     add(text: string, options?: { people?: Person[] }): Promise<{ changes: Change[] }>;
     /**
      * Moves in up to 200 notes the app already has, in one save and without the model. The results
@@ -283,7 +293,11 @@ export interface UserMemory {
   enabled(): Promise<boolean>;
   setEnabled(on: boolean, options?: { clear?: boolean }): Promise<void>;
   stats(options: StatsOptions): Promise<PersonStats>;
-  /** Removes the record and the counters of the person. */
+  /**
+   * Removes the record and the counters of the person. What began before it writes no note after it:
+   * a `learn` gives an empty result, a change by hand the error `stale`. docs/DESIGN.md, "Forget",
+   * says what remains between processes.
+   */
   forget(): Promise<void>;
 }
 

@@ -29,7 +29,9 @@ type Person struct {
 // Record is the stored state of one person.
 type Record struct {
 	Data string // an opaque string: encryption is the business of the store
-	Rev  int64  // not zero; a record made again never has an earlier revision
+	// Not zero, another one after every save. A record made again after Forget never has one that an
+	// earlier record had: without that, notes can come back.
+	Rev int64
 }
 
 // Store keeps the records and the counters of one app. It must be safe for concurrent use.

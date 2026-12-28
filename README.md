@@ -38,7 +38,8 @@ const { changes } = await mine.learn({ message, before, from: conversationId });
 await mine.undo(changes.map(change => change.n));
 ```
 
-`store` is a few functions over your database, `model` is one function that calls your model. To try it with no key and
+`store` is a few functions over your database, `model` is one function that calls your model. Give every save a new random
+revision: one used twice can bring notes back after `forget`. To try it with no key and
 no database, build the core and run the example:
 
 ```sh

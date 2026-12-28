@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 )
 
-// byHand applies one change to a fresh read, saves and counts it.
-func (m *Memory) byHand(
-	ctx context.Context, user, operation string, args map[string]any, more increments,
+// apply makes one change by hand of a fresh read and saves it.
+func (w *work) apply(
+	ctx context.Context, begin begins, operation string, args map[string]any,
 ) ([]Change, error) {
+	m := w.memory
 	var changes []Change
-	err := m.update(ctx, user, func(current *record) (*stateReply, error) {
+	err := w.update(ctx, begin, func(current *record) (*stateReply, error) {
 		var changed changeReply
 		if err := m.invoke(ctx, operation, current.data(), args, &changed); err != nil {
 			return nil, err
@@ -22,10 +23,19 @@ func (m *Memory) byHand(
 	if err != nil {
 		return nil, err
 	}
-	counted := changeCounts(changes)
-	counted.add(more)
-	m.countAfter(ctx, user, counted)
 	return nonNil(changes), nil
+}
+
+// byHand does the same and counts it.
+func (m *Memory) byHand(
+	ctx context.Context, user string, begin begins, operation string, args map[string]any,
+) ([]Change, error) {
+	w := m.start(user)
+	changes, err := w.apply(ctx, begin, operation, args)
+	if err == nil {
+		m.countAfter(ctx, w, changeCounts(changes))
+	}
+	return changes, err
 }
 
 // stored is the record as the core reads it, for what only looks at it.
@@ -55,16 +65,23 @@ func (n Notes) List(ctx context.Context) ([]Note, error) {
 	return n.memory.notes(ctx, n.user)
 }
 
-// Export gives the whole record as JSON, nil when there is none.
+// Export gives the whole record as JSON, nil when there is none. A person from whom nothing was
+// learned may have an empty one.
 func (n Notes) Export(ctx context.Context) (json.RawMessage, error) {
 	return n.memory.read(ctx, n.user)
 }
 
 // Add writes a note by hand and asks the model for its group and person. A model that fails does
-// not stop it: the note then gets the fallback group.
+// not stop it: the note then gets the fallback group. CodeStale: notes were cleared, a conversation
+// dropped or memory switched while the model was asked, or everything was forgotten. The note was not
+// written.
 func (n Notes) Add(ctx context.Context, text string, options AddOptions) ([]Change, error) {
 	m := n.memory
-	current, err := m.load(ctx, n.user)
+	w := m.start(n.user)
+	// Written before a Clear, the note must not come after it. Without the model there is no time
+	// in which one could come between.
+	w.exact = !options.NoModel
+	current, err := w.find(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +100,16 @@ func (n Notes) Add(ctx context.Context, text string, options AddOptions) ([]Chan
 		return nil, err
 	}
 	if options.NoModel {
-		return m.byHand(ctx, n.user, "add", plain, nil)
+		changes, err := w.apply(ctx, withRecord, "add", plain)
+		if err == nil {
+			m.countAfter(ctx, w, changeCounts(changes))
+		}
+		return changes, err
+	}
+	if current == nil {
+		if state, err = w.create(ctx); err != nil {
+			return nil, err
+		}
 	}
 	var prompt promptReply
 	sort := map[string]any{"text": text, "rules": rules, "people": people, "schema": true}
@@ -94,14 +120,20 @@ func (n Notes) Add(ctx context.Context, text string, options AddOptions) ([]Chan
 	answer, err := within(ctx, m.limits.Learn, func(ctx context.Context) (string, error) {
 		return m.askModel(ctx, n.user, &prompt, tokens)
 	})
-	// When the caller has stopped waiting, byHand returns that and saves nothing.
-	if err != nil {
-		return m.byHand(ctx, n.user, "add", plain, tokens.counts())
+	// When the caller has stopped waiting, apply returns that and saves nothing.
+	var changes []Change
+	answered := err == nil
+	if answered {
+		sorted := map[string]any{"text": text, "rules": rules, "people": people, "answer": answer}
+		changes, err = w.apply(ctx, asItIs, "add", sorted)
 	}
-	sorted := map[string]any{"text": text, "rules": rules, "people": people, "answer": answer}
-	changes, err := m.byHand(ctx, n.user, "add", sorted, tokens.counts())
-	if CodeOf(err) == CodeAnswer {
-		return m.byHand(ctx, n.user, "add", plain, tokens.counts())
+	if !answered || CodeOf(err) == CodeAnswer {
+		changes, err = w.apply(ctx, asItIs, "add", plain)
+	}
+	// The model was paid for also when the note could not be saved.
+	if counted := tokens.counts(); err == nil || counted["tokensIn"]+counted["tokensOut"] > 0 {
+		counted.add(changeCounts(changes))
+		m.countAfter(ctx, w, counted)
 	}
 	return changes, err
 }
@@ -116,19 +148,20 @@ func (n Notes) Edit(ctx context.Context, id int64, text, group string) ([]Change
 	if group != "" {
 		args["group"] = group
 	}
-	return n.memory.byHand(ctx, n.user, "edit", args, nil)
+	return n.memory.byHand(ctx, n.user, asItIs, "edit", args)
 }
 
 // Remove removes a note; the message it came from cannot bring it back.
 func (n Notes) Remove(ctx context.Context, id int64) ([]Change, error) {
-	return n.memory.byHand(ctx, n.user, "remove", map[string]any{"id": id}, nil)
+	return n.memory.byHand(ctx, n.user, asItIs, "remove", map[string]any{"id": id})
 }
 
 // Clear removes every note.
 func (n Notes) Clear(ctx context.Context) error {
 	m := n.memory
 	removed := 0
-	err := m.update(ctx, n.user, func(current *record) (*stateReply, error) {
+	w := m.start(n.user)
+	err := w.update(ctx, withRecord, func(current *record) (*stateReply, error) {
 		var cleared stateReply
 		if err := m.invoke(ctx, "clear", current.data(), nil, &cleared); err != nil {
 			return nil, err
@@ -137,7 +170,7 @@ func (n Notes) Clear(ctx context.Context) error {
 		return &cleared, nil
 	})
 	if err == nil && removed > 0 {
-		m.countAfter(ctx, n.user, increments{"edited": int64(removed)})
+		m.countAfter(ctx, w, increments{"edited": int64(removed)})
 	}
 	return err
 }
@@ -149,7 +182,8 @@ func (u *UserMemory) Undo(ctx context.Context, numbers []int64) (UndoResult, err
 	if len(numbers) == 0 {
 		return result, nil
 	}
-	err := m.update(ctx, u.id, func(current *record) (*stateReply, error) {
+	w := m.start(u.id)
+	err := w.update(ctx, asItIs, func(current *record) (*stateReply, error) {
 		var reply undoReply
 		if err := m.invoke(ctx, "undo", current.data(), map[string]any{"n": numbers}, &reply); err != nil {
 			return nil, err
@@ -163,7 +197,7 @@ func (u *UserMemory) Undo(ctx context.Context, numbers []int64) (UndoResult, err
 	if err != nil {
 		return UndoResult{}, err
 	}
-	m.countAfter(ctx, u.id, undoCounts(result.Undone))
+	m.countAfter(ctx, w, undoCounts(result.Undone))
 	return result, nil
 }
 
@@ -173,7 +207,7 @@ func (u *UserMemory) Drop(ctx context.Context, conversations []string) ([]Change
 		return []Change{}, nil
 	}
 	// Saved even when no note goes: it stops a Learn from one of these conversations.
-	return u.memory.byHand(ctx, u.id, "drop", map[string]any{"from": conversations}, nil)
+	return u.memory.byHand(ctx, u.id, withRecord, "drop", map[string]any{"from": conversations})
 }
 
 // Enabled tells whether memory is switched on.
@@ -191,7 +225,8 @@ func (u *UserMemory) Enabled(ctx context.Context) (bool, error) {
 func (u *UserMemory) SetEnabled(ctx context.Context, on bool, options EnabledOptions) error {
 	m := u.memory
 	turned, removed := false, 0
-	err := m.update(ctx, u.id, func(current *record) (*stateReply, error) {
+	w := m.start(u.id)
+	err := w.update(ctx, withRecord, func(current *record) (*stateReply, error) {
 		state := current.data()
 		turned, removed = switchedOn(state) != on, 0
 		if options.Clear {
@@ -220,13 +255,17 @@ func (u *UserMemory) SetEnabled(ctx context.Context, on bool, options EnabledOpt
 	} else if turned {
 		counted["turnedOff"] = 1
 	}
-	m.countAfter(ctx, u.id, counted)
+	m.countAfter(ctx, w, counted)
 	return nil
 }
 
-// Forget removes the record and the counters of the person.
+// Forget removes the record and the counters of the person. What began before it writes no note
+// after it: a Learn gives an empty result, a change by hand CodeStale. docs/DESIGN.md, "Forget", says
+// what remains between processes.
 func (u *UserMemory) Forget(ctx context.Context) error {
 	_, err := guard(ctx, CodeStore, func() (struct{}, error) {
+		// Before the store erases: work that has not seen it saves over a revision that is then erased.
+		u.memory.forgets.add(u.id)
 		return struct{}{}, u.memory.store.Forget(ctx, u.id)
 	})
 	return err

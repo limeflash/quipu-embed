@@ -89,6 +89,7 @@ func TestImportTakesOrRefusesEachNoteInOneLoadAndOneSave(t *testing.T) {
 	f := importing(t, withStore(store),
 		func(c *config) { c.Rules.Groups = []quipuembed.Group{{ID: "taste"}} },
 		func(c *config) { c.Rules.Fallback = "taste" })
+	check(t, newFixture(t, withStore(store.Store)).user.SetEnabled(bg, true, quipuembed.EnabledOptions{}))
 	list := []quipuembed.ImportNote{
 		{Text: "Не любит фильмы ужасов", Group: "taste", Person: "u7", Created: time.UnixMilli(1000)},
 		{Text: "пароль qwerty123"},
@@ -156,9 +157,12 @@ func TestImportThatTakesNothingSavesNothing(t *testing.T) {
 	}
 	wantResults(t, importNotes(t, f.user, named("", "password 1234")),
 		refused(quipuembed.CodeText), refused(quipuembed.CodeSecret))
-	if loads != 1 || saves() != 0 || savedData(t, f.store, "reader") != "" {
+	// A record is begun before the core is asked, and no more than that.
+	importNotes(t, f.user, named("", "password 1234"))
+	if loads != 3 || saves() != 1 {
 		t.Fatalf("%d loads, %d saves", loads, saves())
 	}
+	wantNoNotes(t, f.store, "reader")
 }
 
 func TestImportOfTooManyTakesNothing(t *testing.T) {
@@ -169,9 +173,7 @@ func TestImportOfTooManyTakesNothing(t *testing.T) {
 	}
 	_, err := f.user.Notes.Import(bg, named(texts...), quipuembed.ImportOptions{})
 	wantCode(t, err, quipuembed.CodeInput)
-	if savedData(t, f.store, "reader") != "" {
-		t.Fatal("saved")
-	}
+	wantNoNotes(t, f.store, "reader")
 	if got := importNotes(t, f.user, named(texts[:200]...)); len(got) != 200 {
 		t.Fatalf("%d results", len(got))
 	}
@@ -188,7 +190,7 @@ func TestImportWorksWithMemorySwitchedOff(t *testing.T) {
 
 func TestImportRepeatedAfterALostAnswerMakesNoCopy(t *testing.T) {
 	store := hooked()
-	lost := true
+	lost := false
 	store.save = func(
 		ctx context.Context, user, data string, rev int64, purgeAt time.Time,
 	) (bool, error) {
@@ -201,6 +203,8 @@ func TestImportRepeatedAfterALostAnswerMakesNoCopy(t *testing.T) {
 	}
 	f := importing(t, withStore(store))
 	list := named("Читает стихи", "Держит кота")
+	check(t, f.user.SetEnabled(bg, true, quipuembed.EnabledOptions{}))
+	lost = true
 	_, err := f.user.Notes.Import(bg, list, quipuembed.ImportOptions{})
 	wantCode(t, err, quipuembed.CodeStore)
 	wantResults(t, importNotes(t, f.user, list), knownAs(1), knownAs(2))
@@ -331,13 +335,11 @@ func TestImportWithACoreTooOldForItSaysSoAndChangesNothing(t *testing.T) {
 		}
 	}
 	unsupported()
-	if savedData(t, f.store, "reader") != "" {
-		t.Fatal("saved")
-	}
+	wantNoNotes(t, f.store, "reader")
 	addByHand(t, f.user, "Держит кота")
 	before := savedData(t, f.store, "reader")
 	unsupported()
-	if savedData(t, f.store, "reader") != before || saves() != 1 {
+	if savedData(t, f.store, "reader") != before || saves() != 2 {
 		t.Fatalf("written over, %d saves", saves())
 	}
 }

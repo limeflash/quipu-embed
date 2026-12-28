@@ -46,7 +46,7 @@ func (n Notes) Import(
 	}
 	var results []ImportResult
 	// Nothing is counted: an import is the doing of neither the model nor the person.
-	err = m.update(ctx, n.user, func(current *record) (*stateReply, error) {
+	err = m.start(n.user).update(ctx, withRecord, func(current *record) (*stateReply, error) {
 		var reply importReply
 		if err := m.invoke(ctx, "import", current.data(), args, &reply); err != nil {
 			return nil, m.importFailure(ctx, err)

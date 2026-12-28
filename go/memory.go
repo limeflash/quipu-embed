@@ -75,6 +75,7 @@ type Memory struct {
 	background func(job func())
 	core       core
 	version    atomic.Pointer[CoreVersion] // nil until the core has said it
+	forgets    forgets
 }
 
 // Admin gives the statistics of the owner.
@@ -192,7 +193,7 @@ func (m *Memory) Purge(ctx context.Context, limit int) (PurgeResult, error) {
 			result.More = true
 			return result, stopped(done)
 		}
-		switch found, err := m.clean(ctx, user, true); {
+		switch found, err := m.clean(ctx, m.start(user), true); {
 		case err != nil:
 			result.Failed++
 		case found:

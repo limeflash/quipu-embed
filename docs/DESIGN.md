@@ -176,7 +176,8 @@ for the message the note came from, while the log still knows it. An undone entr
 
 ## Import
 
-Notes an app already has move here in one call: at most 200 of one person, one load and one save, no model.
+Notes an app already has move here in one call: at most 200 of one person, one load and one save, no model. For a
+person without a record there is one more of each, to begin it: see Forget.
 
 ```js
 const { results } = await m.notes.import([{ text, group, person, created }], { people });
@@ -224,7 +225,7 @@ It is recognised by its flattened text. What does not hold:
 - A core before 0.3.0 does not note that the model replaced or removed an imported note. If one was in use between the
   calls, such a note comes back.
 
-A core before 0.3.0 does not know the call. The wrapper then gives the error `unsupported`, and nothing is changed:
+A core before 0.3.0 does not know the call. The wrapper then gives the error `unsupported`, and no note is changed:
 when the core answers `input`, the wrapper asks it for an import of no notes, and a core that refuses that too does
 not know the call.
 
@@ -370,8 +371,12 @@ the id of the person. The core keeps nothing between calls.
 
 For the wrappers in JavaScript and Go, since 0.4.0. The native API has its own way, described there.
 
-**The promise: no note comes back from work that began before a `forget`**, in this process or in another one over the
-same store. Until 0.4.0 it did. A call loads the record, works, for up to 20 seconds when it asks the model, and saves
+**The promise: no note comes back from work that began before a `forget`.** Inside one `Memory` this holds always. Between
+processes over one store it holds for work that found a record, and for a person who had none from the moment the work has
+saved an empty one. **The exception** is a `forget` in the milliseconds before that save, in another process: the
+note can then still be written. See What remains, which also names what has to be true of the store and of the other processes.
+
+Until 0.4.0 notes did come back. A call loads the record, works, for up to 20 seconds when it asks the model, and saves
 with the revision it loaded. After a `forget` there is nothing to compare: "there was no record" is true again, and a
 retry takes the empty place, or the record somebody began meanwhile, for the one it knew.
 
@@ -398,10 +403,11 @@ since the first reads any whole number from 1 to 2^53 - 1 there. The text for th
 The wrapper takes the empty record from the core (`prune` of nothing) and only puts the number in; the core has
 no source of random numbers. `now` instead of a random number would be worse: two processes, or a clock set back, can have the same.
 
-**Inside one `Memory` there is also a mark.** While calls for a person run, `forget` marks them, before it asks the store to
-erase. A marked call saves no note and no counters. This needs no lock: a call looks at the mark after its empty record is
-saved and before each save of notes, so either it sees the mark, or its record was there before `forget` erased it. The marks go with the calls, nothing grows.
-When the store then fails to erase, `forget` is an error and the marked calls have stopped all the same: the person asked for that.
+**Inside one `Memory` there is also a count.** `forget` adds one to the count of the person before it asks the store to
+erase. A call that finds another count than the one it began with saves no note and no counters. This needs no lock: a call looks at the count after its empty record is
+saved and before each save of notes, so either it sees the new count, or its record was there before `forget` erased it.
+The program keeps the id and a number for each person forgotten since it started, as the native API does.
+When the store then fails to erase, `forget` is an error and the calls that ran have stopped all the same: the person asked for that.
 
 ### What each call does
 
@@ -421,7 +427,7 @@ When the store then fails to erase, `forget` is an error and the marked calls ha
 - **Beside a `notes.add` that asks the model** a `clear` did not win: the note was written after it. Now any change of
   `epoch` ends such an `add` with `stale`. The record does not say whether it was a `clear`, a `drop` or a `switch`, so an
   `add` can also fail because a conversation was dropped in the same second or two. The app is told and can repeat it; a note
-  that returned after "clear" would say nothing. Without the model, and in an import, a changed `epoch` of the same life merges as before.
+  that returned after "clear" would say nothing. Without the model (`NoModel` in Go), and in an import, a changed `epoch` of the same life merges as before.
 - **Two devices** that write at once merge as before, also when both send the first message of a new person: one begins the record, the other goes on with it.
 
 ### What it costs
@@ -432,7 +438,7 @@ When the store then fails to erase, `forget` is an error and the marked calls ha
   person were there already, one row for each day. `forget` removes both. An app that counts records to know how many
   people have notes must look at `stats` instead. `export` gives an empty record where it gave null.
 - `purgeAt` of an empty record is null, so `due` never names it.
-- **Dry runs** and refused notes begin nothing. An import in which every note is refused leaves an empty record.
+- **Dry runs** and refused notes begin nothing. An import in which every note is refused or that fails as a whole (too many notes, a core too old for it) leaves an empty record.
 - **Memory switched off** is a record, so `learn` finds one, asks no model and saves nothing.
 - **Statistics** do not change: the empty record is not counted. A store that cannot write now fails a first `learn` before the model is paid for.
 
@@ -440,9 +446,9 @@ When the store then fails to erase, `forget` is an error and the marked calls ha
 
 - **Between processes, a `forget` for a person who has no record**, in the milliseconds between a call's reading of nothing and
   its save of the empty record. The erasing of nothing leaves no trace that another process could see, so for it the call begins
-  when its empty record is saved. Inside one `Memory` the mark covers this. Only a trace that `forget` leaves could close it: see below.
+  when its empty record is saved. Inside one `Memory` the count covers this. Only a trace that `forget` leaves could close it: see below.
 - **Counters have no revision.** A call that finds out that the person was forgotten counts nothing. One that had finished, or a
-  `recall`, can still add its numbers after a `forget`, from another process or in the instant between the look at the mark and
+  `recall`, can still add its numbers after a `forget`, from another process or in the instant between the look at the count and
   the write. That is a row with numbers and the id of the person, never text; the next `forget` removes it.
 - **An empty record** can be left after a `forget` in the same way: a random number, no notes.
 - **A save that ignores its limit of time** is no exception: it carries a revision that is gone.
@@ -470,7 +476,7 @@ When the store then fails to erase, `forget` is an error and the marked calls ha
 
 Each sequence runs in both wrappers with one `Memory` and with two over one store, and each must fail when the two rules are
 taken out: `forget` while the model thinks, and right before a save, for `learn`, `add` and `import`, with a record, without one, and
-with a new record begun by another call; `clear`, `drop` and `switch` beside each; `undo` and edits; counters after `forget`; two
+with a new record begun by another call; `clear`, `drop` and `switch` beside an `add`; `undo` and edits; counters after `forget`; two
 first messages at once, which must both be kept. For two of them, "no record" and `forget` before the very first save, the
 test states the gap described above.
 

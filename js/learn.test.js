@@ -32,11 +32,15 @@ test('learn saves what the model proposed and reports it', async () => {
   assert.deepEqual(await store.due(Number.MAX_SAFE_INTEGER, 5), ['reader']);
 });
 
-test('nothing changed: nothing is saved', async () => {
+test('nothing changed: nothing is saved but an empty record, once', async () => {
   const { user, store } = fixture();
   const result = await user.learn({ message: 'A film' });
   assert.deepEqual(result, { changes: [], refused: [], asked: null, error: null });
-  assert.equal(await store.load('reader'), null);
+  const begun = await store.load('reader');
+  assert.deepEqual(JSON.parse(begun.data).notes, []);
+  assert.deepEqual(await store.due(Number.MAX_SAFE_INTEGER, 5), []);
+  await user.learn({ message: 'A film' });
+  assert.deepEqual(await store.load('reader'), begun);
 });
 
 test('old log entries are reason enough to save', async () => {
@@ -124,16 +128,24 @@ test('a record removed during learn is not made again', async () => {
 
 test('three refused saves are a conflict and the model is asked once', async () => {
   const store = memoryStore();
+  const { user, model } = fixture({ store, script: [adds('Reads poetry')] });
   let saves = 0;
-  store.save = async () => {
+  const refuse = async () => {
     saves += 1;
     return false;
   };
-  const { user, model } = fixture({ store, script: [adds('Reads poetry')] });
+  // Without a record there is nothing to go on with, and the model is not paid for.
+  const unsaved = fixture({ store: { ...store, save: refuse } });
+  assert.equal((await unsaved.user.learn({ message: 'I read poetry' })).error, 'conflict');
+  assert.deepEqual([saves, unsaved.model.requests.length], [3, 0]);
+
+  await user.setEnabled(true);
+  store.save = refuse;
+  saves = 0;
   const result = await user.learn({ message: 'I read poetry' });
   assert.deepEqual([result.error, result.changes.length], ['conflict', 0]);
   assert.deepEqual([saves, model.requests.length], [3, 1]);
-  assert.equal((await counters(store)).failed_conflict, 1);
+  assert.equal((await counters(store)).failed_conflict, 2);
 });
 
 test('a model that ignores the signal does not hold learn', async () => {
@@ -157,7 +169,7 @@ test('a model that fails late is not an unhandled rejection', async t => {
   assert.equal((await user.learn({ message: 'A book' })).error, 'timeout');
   await sleep(60);
   assert.deepEqual(unhandled, []);
-  assert.equal(await store.load('reader'), null);
+  assert.deepEqual((await saved(store)).notes, []);
 });
 
 test('an answer that arrives after the deadline is not written', async () => {
@@ -165,7 +177,7 @@ test('an answer that arrives after the deadline is not written', async () => {
   const { user, store } = fixture({ model, limits: { learnMs: 5 } });
   assert.equal((await user.learn({ message: 'A book' })).error, 'timeout');
   await sleep(60);
-  assert.equal(await store.load('reader'), null);
+  assert.deepEqual((await saved(store)).notes, []);
 });
 
 test('the signal of the caller stops learn, before or during the model', async () => {

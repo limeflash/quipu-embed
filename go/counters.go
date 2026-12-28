@@ -57,23 +57,24 @@ func (m *Memory) today() string {
 	return m.now().In(m.location).Format(dayLayout)
 }
 
-// count writes one row of counters. Statistics never break a call.
-func (m *Memory) count(ctx context.Context, user, day string, counted increments) {
-	if len(counted) == 0 {
+// count writes one row of counters, unless the person was forgotten meanwhile. Statistics never
+// break a call.
+func (m *Memory) count(ctx context.Context, w *work, day string, counted increments) {
+	if len(counted) == 0 || w.forgotten() {
 		return
 	}
 	_, _ = guard(ctx, CodeStore, func() (struct{}, error) {
-		return struct{}{}, m.store.Count(ctx, user, day, counted)
+		return struct{}{}, m.store.Count(ctx, w.user, day, counted)
 	})
 }
 
-func (m *Memory) countAfter(ctx context.Context, user string, counted increments) {
+func (m *Memory) countAfter(ctx context.Context, w *work, counted increments) {
 	if len(counted) == 0 {
 		return
 	}
 	// The day is that of the call, also when the job runs later.
 	day := m.today()
-	m.after(ctx, func(ctx context.Context) { m.count(ctx, user, day, counted) })
+	m.after(ctx, func(ctx context.Context) { m.count(ctx, w, day, counted) })
 }
 
 // after runs what follows an answer: in Background when there is one, else now. The job does not

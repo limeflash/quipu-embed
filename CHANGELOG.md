@@ -11,6 +11,18 @@ Contract 1. Reads and writes record format 1, as before.
   JSON and without WebAssembly. `learn` takes two steps, and the app calls its model between them as it likes. The module
   `testing` has a store in memory, a scripted model and `check_store`, which checks the app's own store. Rust 1.100 or later, no
   dependencies. docs/DESIGN.md, "Native API (Rust)".
+- **JavaScript and Go: nothing comes back after `forget`.** Until now a note could be written again by work that began
+  before it: a `learn` or a note that waited for the model, an import, also a change that met a `forget` and then a new
+  record. Now it writes nothing, in another process over the same store too. One gap remains between processes: a `forget` for a person who has no
+  record, in the milliseconds before the work saves its first, empty one. All processes must have the new wrapper.
+  docs/DESIGN.md, "Forget". What an app may notice:
+  - The first `learn`, note or import of a person saves an empty record before anything else, so people from whom nothing was
+    learned have one too, and `export` gives it instead of null.
+  - Changes by hand can fail with `stale`: everything was forgotten after the call began. `notes.add` that asks the model also
+    does so after a `clear`, a `drop` or a switch of memory; until now it wrote the note after them.
+  - The store must never use a revision twice, also not for a record made again. This was written down for Go only.
+  - No new method of the store, no new record format; the text for the model is the same.
+- JavaScript and Go: the tokens of a note written by hand count also when the note could not be saved.
 - The app's model also gets `schema`, a JSON schema of the reply: in JavaScript `model({system, user, schema, signal})`, in Go
   `ModelRequest.Schema`. llama-server and APIs with structured output can hold a model to it. An app that does not look
   at it notices nothing, and the text for the model is the same. In the core it is the argument `"schema":true` of

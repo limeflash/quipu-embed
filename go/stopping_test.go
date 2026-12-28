@@ -80,9 +80,7 @@ func stopDuringTheModel(
 	seen := <-called
 	stop()
 	result := <-results
-	if savedData(t, f.store, "reader") != "" {
-		t.Fatal("saved")
-	}
+	wantNoNotes(t, f.store, "reader")
 	return result, seen
 }
 
@@ -214,7 +212,8 @@ func TestAddStopsWhenTheCallerDoes(t *testing.T) {
 		}))
 	_, err := f.user.Notes.Add(ctx, "Reads poetry", quipuembed.AddOptions{})
 	wantContext(t, err, quipuembed.CodeAborted, context.Canceled)
-	if saves() != 0 {
+	wantNoNotes(t, store, "reader")
+	if saves() != 1 {
 		t.Fatalf("%d saves", saves())
 	}
 }
@@ -232,7 +231,8 @@ func TestAModelThatIgnoresTheContextDoesNotHoldLearnAndWritesNothing(t *testing.
 	}
 	close(held.release)
 	time.Sleep(settle)
-	if saves() != 0 || counters(t, f.store, "reader")["failed_timeout"] != 1 {
+	wantNoNotes(t, store, "reader")
+	if saves() != 1 || counters(t, f.store, "reader")["failed_timeout"] != 1 {
 		t.Fatalf("%d saves", saves())
 	}
 }
@@ -243,7 +243,8 @@ func TestAStoreThatIsLateLeavesNothingBehind(t *testing.T) {
 	for name, late := range map[string]struct {
 		load   int32
 		models int
-	}{"before the model": {1, 0}, "before the save": {2, 1}} {
+		saves  int
+	}{"before the model": {1, 0, 0}, "before the save": {2, 1, 1}} {
 		t.Run(name, func(t *testing.T) {
 			release := make(chan struct{})
 			var loads atomic.Int32
@@ -260,7 +261,8 @@ func TestAStoreThatIsLateLeavesNothingBehind(t *testing.T) {
 			wantCode(t, learn(f.user, "A book").Err, quipuembed.CodeTimeout)
 			close(release)
 			time.Sleep(settle)
-			if saves() != 0 || len(f.model.Requests()) != late.models {
+			wantNoNotes(t, store.Store, "reader")
+			if saves() != late.saves || len(f.model.Requests()) != late.models {
 				t.Fatalf("%d saves, %d requests", saves(), len(f.model.Requests()))
 			}
 		})

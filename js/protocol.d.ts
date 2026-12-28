@@ -70,22 +70,42 @@ export interface Step<T> {
   write?: StateReply;
 }
 
+/** One call of the app for one person: what it needs to notice a `forget`. */
+export interface Work {
+  readonly user: string;
+  /** A `clear`, a `drop` or a `switch` ends it too, not only a `forget`. */
+  readonly exact: boolean;
+  /** Of the record it began with; null while it has seen none. */
+  epoch: number | null;
+  /** The record it began with is gone. */
+  ended: boolean;
+  /** Whether the person was forgotten since it began, as far as is known here. */
+  forgotten(): boolean;
+}
+
 export interface Records {
+  /** Comes first in a call that may write. */
+  start(user: string, options?: { exact?: boolean }): Work;
   load(user: string): Promise<Loaded | null>;
+  /** Fails with `stale` when the record the work began with is gone, as do `create` and `update`. */
+  find(work: Work): Promise<Loaded | null>;
+  create(work: Work, signal?: AbortSignal): Promise<State>;
   read(user: string): Promise<State | null>;
+  /** With `begins`, `step` always gets a record. */
   update<T>(
-    user: string,
+    work: Work,
     step: (record: Loaded | null) => Promise<Step<T>>,
-    signal?: AbortSignal,
+    options?: { signal?: AbortSignal; begins?: boolean },
   ): Promise<T>;
-  clean(user: string, always: boolean): Promise<boolean>;
+  clean(work: Work, always: boolean): Promise<boolean>;
+  forget(user: string): Promise<void>;
 }
 
 export type Increments = Record<string, number>;
 
 export interface Counters {
-  /** Writes one row of counters. Never rejects. */
-  count(user: string, increments: Increments): Promise<void>;
+  /** Writes one row of counters, unless the person was forgotten meanwhile. Never rejects. */
+  count(work: Work, increments: Increments): Promise<void>;
   /** Hands a job that never rejects to `waitUntil`, or waits for it. */
   defer(job: Promise<unknown>): Promise<void>;
 }
