@@ -2,6 +2,8 @@
 members = ["wasm"]
 # A plain `cargo build --target wasm32-unknown-unknown --release` here makes the .wasm.
 default-members = [".", "wasm"]
+# Copies of earlier commits, which are packages of their own: scripts/compat.sh, worktrees.
+exclude = ["target", ".claude"]
 
 [workspace.package]
 version = "0.4.0"
