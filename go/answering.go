@@ -59,6 +59,7 @@ func (m *Memory) since(start time.Time) int64 {
 func (u *UserMemory) Recall(ctx context.Context, message string) RecallResult {
 	m := u.memory
 	started := m.now()
+	w := m.start(u.id)
 	reply, err := within(ctx, m.limits.Recall, func(ctx context.Context) (recallReply, error) {
 		var reply recallReply
 		current, err := m.load(ctx, u.id)
@@ -86,10 +87,10 @@ func (u *UserMemory) Recall(ctx context.Context, message string) RecallResult {
 	day := m.today()
 	// The result is ready: nothing from here on is inside recallMs or the limit.
 	m.after(ctx, func(ctx context.Context) {
-		m.count(ctx, u.id, day, counted)
+		m.count(ctx, w, day, counted)
 		if err == nil && reply.Stale {
 			// A cleaning that fails is done by a later call, or by Purge.
-			_, _ = m.clean(ctx, u.id, false)
+			_, _ = m.clean(ctx, w, false)
 		}
 	})
 	return result
@@ -107,12 +108,16 @@ func (u *UserMemory) Learn(ctx context.Context, input LearnInput) LearnResult {
 	// The call may outlive this function, and the caller keeps its list.
 	input.People = slices.Clone(input.People)
 	tokens := &spent{}
+	w := m.start(u.id)
 	result, err := within(ctx, m.limits.Learn, func(ctx context.Context) (LearnResult, error) {
-		return m.learnOnce(ctx, u.id, input, tokens)
+		return m.learnOnce(ctx, w, input, tokens)
 	})
 	if err != nil {
 		result = nothingLearned(AskedNothing)
-		result.Err = outcome(err)
+		// Forgotten meanwhile: it stays forgotten, and that is no failure.
+		if !w.ended.Load() {
+			result.Err = outcome(err)
+		}
 	}
 
 	counted := tokens.counts()
@@ -120,21 +125,27 @@ func (u *UserMemory) Learn(ctx context.Context, input LearnInput) LearnResult {
 	counted["learnMs"] = m.since(started)
 	counted.add(changeCounts(result.Changes))
 	counted.fail(result.Err)
-	m.countAfter(ctx, u.id, counted)
+	m.countAfter(ctx, w, counted)
 	return result
 }
 
 // learnOnce reads, asks the model and applies the answer to a fresh read.
 func (m *Memory) learnOnce(
-	ctx context.Context, user string, input LearnInput, tokens *spent,
+	ctx context.Context, w *work, input LearnInput, tokens *spent,
 ) (LearnResult, error) {
 	var none LearnResult
-	first, err := m.load(ctx, user)
+	first, err := w.find(ctx)
 	if err != nil {
 		return none, err
 	}
 	seen := first.data()
-	rules, err := m.rulesFor(ctx, user)
+	if first == nil {
+		// Before the model is asked: a Forget while it thinks must have something to remove.
+		if seen, err = w.create(ctx); err != nil {
+			return none, err
+		}
+	}
+	rules, err := m.rulesFor(ctx, w.user)
 	if err != nil {
 		return none, err
 	}
@@ -147,21 +158,16 @@ func (m *Memory) learnOnce(
 	if err != nil {
 		return none, err
 	}
-	if first != nil && !switchedOn(seen) {
+	if !switchedOn(seen) {
 		return nothingLearned(prompt.Asked), nil
 	}
-	answer, err := m.askModel(ctx, user, &prompt, tokens)
+	answer, err := m.askModel(ctx, w.user, &prompt, tokens)
 	if err != nil {
 		return none, err
 	}
 
 	var result LearnResult
-	err = m.update(ctx, user, func(current *record) (*stateReply, error) {
-		// Removed while the model was thinking: it stays removed.
-		if first != nil && current == nil {
-			result = nothingLearned(prompt.Asked)
-			return nil, nil
-		}
+	err = w.update(ctx, asItIs, func(current *record) (*stateReply, error) {
 		var applied applyReply
 		err := m.invoke(ctx, "apply", current.data(), map[string]any{
 			"message": input.Message, "people": people, "rules": rules,
@@ -173,11 +179,15 @@ func (m *Memory) learnOnce(
 		result = LearnResult{
 			Changes: nonNil(applied.Changes), Refused: nonNil(applied.Refused), Asked: applied.Asked,
 		}
-		dropped := current != nil && length(current.state, "log") > length(applied.State, "log")
+		dropped := length(current.state, "log") > length(applied.State, "log")
 		if len(applied.Changes) == 0 && !dropped {
 			return nil, nil
 		}
 		return &applied.stateReply, nil
 	})
+	if err != nil && w.ended.Load() {
+		// Forgotten while the model was thinking: it stays forgotten.
+		return nothingLearned(prompt.Asked), nil
+	}
 	return result, err
 }

@@ -35,7 +35,7 @@ check() {
     node --test js/compat.test.js
 
   echo "== the wrappers of now with the core of $previous"
-  QUIPU_EMBED_WASM="$root/$core" node --test js/real.test.js js/version.test.js js/import.test.js
+  QUIPU_EMBED_WASM="$root/$core" node --test js/real.test.js js/version.test.js js/import.test.js js/forget.test.js
   # The shared cases are about the core, not the wrapper, and new ones ask for what is new.
   (cd go && QUIPU_EMBED_WASM="$root/$core" CI=1 go test -count=1 -skip '^TestSharedCases$' ./...)
 

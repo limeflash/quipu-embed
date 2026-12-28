@@ -130,7 +130,8 @@ async function purge(context, { limit = PURGE_LIMIT } = {}) {
   let failed = 0;
   for (const user of due.slice(0, limit)) {
     try {
-      cleaned += await context.records.clean(user, true) ? 1 : 0;
+      const { records } = context;
+      cleaned += await records.clean(records.start(user), true) ? 1 : 0;
     } catch {
       failed += 1;
     }

@@ -182,12 +182,13 @@ test('an undo that undoes nothing saves nothing', async () => {
 
 test('a change by hand is tried three times and then throws', async () => {
   const store = memoryStore();
+  const { user } = fixture({ store });
+  await user.setEnabled(true);
   let saves = 0;
   store.save = async () => {
     saves += 1;
     return false;
   };
-  const { user } = fixture({ store });
   await assert.rejects(user.notes.add('Loves westerns'), { code: 'conflict' });
   assert.equal(saves, 3);
   await assert.rejects(user.setEnabled(false), { code: 'conflict' });

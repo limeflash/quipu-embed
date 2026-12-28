@@ -22,7 +22,7 @@ const (
 	CodeModel    Code = "model"    // the Model failed
 	CodeCore     Code = "core"     // the WebAssembly core failed
 	CodeInput    Code = "input"    // a wrong argument
-	// The core is too old for this call; nothing was changed.
+	// The core is too old for this call; no note was changed.
 	CodeUnsupported Code = "unsupported"
 )
 

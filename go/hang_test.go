@@ -395,15 +395,17 @@ func (n noting) call(_ context.Context, request []byte, limit time.Duration) ([]
 
 func (noting) close() error { return nil }
 
-// emptyStore has no record and is not asked for anything else.
-type emptyStore struct{ Store }
+// readOnlyStore has a record and is not asked for anything else.
+type readOnlyStore struct{ Store }
 
-func (emptyStore) Load(context.Context, string) (*Record, error) { return nil, nil }
+func (readOnlyStore) Load(context.Context, string) (*Record, error) {
+	return &Record{Data: `{"v":1,"epoch":1}`, Rev: 1}, nil
+}
 
 func TestOnlyAnImportGetsMoreTime(t *testing.T) {
 	given := noting{}
 	model := func(context.Context, ModelRequest) (ModelReply, error) { return ModelReply{}, nil }
-	memory, err := newMemory(Options{Store: emptyStore{}, Model: model}, given)
+	memory, err := newMemory(Options{Store: readOnlyStore{}, Model: model}, given)
 	if err != nil {
 		t.Fatal(err)
 	}

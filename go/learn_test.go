@@ -93,13 +93,18 @@ func TestLearnSavesAndReports(t *testing.T) {
 	}
 }
 
-func TestNothingChangedNothingSaved(t *testing.T) {
-	f := newFixture(t)
-	if result := learn(f.user, "A film"); !reflect.DeepEqual(result, nothingChanged) {
-		t.Fatalf("result %+v", result)
+func TestNothingChangedNothingSavedButAnEmptyRecordOnce(t *testing.T) {
+	store := hooked()
+	saves := countSaves(store)
+	f := newFixture(t, withStore(store))
+	for range 2 {
+		if result := learn(f.user, "A film"); !reflect.DeepEqual(result, nothingChanged) {
+			t.Fatalf("result %+v", result)
+		}
 	}
-	if savedData(t, f.store, "reader") != "" {
-		t.Fatal("saved")
+	wantNoNotes(t, store, "reader")
+	if due := must(store.Due(bg, start.Add(1000*day), 5))(t); saves() != 1 || len(due) != 0 {
+		t.Fatalf("%d saves, due %v", saves(), due)
 	}
 }
 
@@ -211,12 +216,19 @@ func TestThreeRefusedSavesAreAConflictAndTheModelIsAskedOnce(t *testing.T) {
 		return false, nil
 	}
 	f := newFixture(t, withStore(store), withScript(answer(adds("Reads poetry", "I read poetry"))))
+	// Without a record there is nothing to go on with, and the model is not paid for.
+	wantCode(t, learn(f.user, "I read poetry").Err, quipuembed.CodeConflict)
+	if saves != 1 || len(f.model.Requests()) != 0 {
+		t.Fatalf("%d saves, %d requests", saves, len(f.model.Requests()))
+	}
+	check(t, newFixture(t, withStore(store.Store)).user.SetEnabled(bg, true, quipuembed.EnabledOptions{}))
+	saves = 0
 	result := learn(f.user, "I read poetry")
 	wantCode(t, result.Err, quipuembed.CodeConflict)
 	if len(result.Changes) != 0 || result.Changes == nil || saves != 3 || len(f.model.Requests()) != 1 {
 		t.Fatalf("result %+v, %d saves", result, saves)
 	}
-	if counters(t, f.store, "reader")["failed_conflict"] != 1 {
+	if counters(t, f.store, "reader")["failed_conflict"] != 2 {
 		t.Fatal("not counted")
 	}
 }
