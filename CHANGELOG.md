@@ -11,6 +11,8 @@ Contract 1. Reads and writes record format 1, as before.
   JSON and without WebAssembly. `learn` takes two steps, and the app calls its model between them as it likes. The module
   `testing` has a store in memory, a scripted model and `check_store`, which checks the app's own store. Rust 1.100 or later, no
   dependencies. docs/DESIGN.md, "Native API (Rust)".
+- Measured with three small local models, in Russian and English, with the schema and without. Of these take Gemma 4 E4B, and
+  set `limits.block` to 1500. Nothing in the code changed for it. docs/DESIGN.md, "Local models".
 - **JavaScript and Go: nothing comes back after `forget`.** Until now a note could be written again by work that began
   before it: a `learn` or a note that waited for the model, an import, also a change that met a `forget` and then a new
   record. Now it writes nothing, in another process over the same store too. One gap remains between processes: a `forget` for a person who has no
