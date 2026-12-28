@@ -109,6 +109,7 @@ impl Notes {
             return Ok(results);
         }
         let memory = &self.user.memory;
+        let erased = memory.erased(&self.user.id);
         let args: Args = vec![
             (
                 "notes",
@@ -118,7 +119,7 @@ impl Notes {
             ("rules", memory.inner.rules.clone()),
         ];
         // Nothing is counted: an import is the doing of neither the model nor the person.
-        memory.update(&self.user.id, |current| {
+        memory.update(&self.user.id, erased, |current| {
             let reply = memory.invoke("import", state_of(current), args.clone())?;
             results = reply.get("results")?;
             if results.iter().all(|result| result.reason.is_some()) {
@@ -150,7 +151,7 @@ impl Notes {
     pub fn clear(&self) -> Result<(), Error> {
         let memory = &self.user.memory;
         let (mut removed, erased) = (0, memory.erased(&self.user.id));
-        memory.update_erasing(&self.user.id, |current| {
+        memory.update_erasing(&self.user.id, erased, |current| {
             let state = state_of(current);
             removed = length(&state, "notes");
             memory

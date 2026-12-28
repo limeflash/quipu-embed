@@ -113,18 +113,9 @@ impl Memory {
     }
 
     /// Reads the record, lets `step` change it and saves what `step` gives, nothing for `None`. When
-    /// someone else wrote first, all of it is done again. When the person was forgotten meanwhile,
-    /// nothing is saved and the error is `stale`.
+    /// someone else wrote first, all of it is done again. The change began when so much was erased:
+    /// when the person was forgotten since then, nothing is saved and the error is `stale`.
     pub(super) fn update(
-        &self,
-        user: &str,
-        step: impl FnMut(Option<Loaded>) -> Result<Option<Write>, Error>,
-    ) -> Result<(), Error> {
-        self.update_since(user, self.erased(user), step)
-    }
-
-    /// The same for a change that began earlier, when so much was erased.
-    pub(super) fn update_since(
         &self,
         user: &str,
         since: Erased,
@@ -147,9 +138,10 @@ impl Memory {
     pub(super) fn update_erasing(
         &self,
         user: &str,
+        since: Erased,
         step: impl FnMut(Option<Loaded>) -> Result<Option<Write>, Error>,
     ) -> Result<(), Error> {
-        self.guarded(user, Guard::Erasing(self.erased(user)), step)
+        self.guarded(user, Guard::Erasing(since), step)
     }
 
     fn guarded(
@@ -218,10 +210,10 @@ impl Memory {
     }
 
     /// Saves the record without old log entries. With `always` an unchanged one is saved too, which
-    /// corrects the time kept beside it. False when there is no record.
-    pub(super) fn clean(&self, user: &str, always: bool) -> Result<bool, Error> {
+    /// corrects the time kept beside it. False when there is no record, or the person was forgotten since then.
+    pub(super) fn clean(&self, user: &str, since: Erased, always: bool) -> Result<bool, Error> {
         let mut found = false;
-        let cleaned = self.update(user, |current| {
+        let cleaned = self.update(user, since, |current| {
             found = current.is_some();
             let Some(record) = current else {
                 return Ok(None);

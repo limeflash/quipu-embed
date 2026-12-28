@@ -157,7 +157,7 @@ impl Learning {
             ..LearnResult::default()
         };
         let mut result = nothing();
-        let saved = memory.update_since(&self.user.id, self.erased, |current| {
+        let saved = memory.update(&self.user.id, self.erased, |current| {
             result = nothing();
             // Removed while the model was thinking: it stays removed.
             if self.seen.is_some() && current.is_none() {

@@ -193,7 +193,13 @@ impl UserMemory {
     pub fn stats(&self, period: &Period) -> Result<PersonStats, Error> {
         let (from, to) = read_period(period).ok_or(Code::Input)?;
         let rows = self.counts(from, to)?;
-        let earlier = self.counts(Day(from.0 - (to.0 - from.0) - 1), Day(from.0 - 1))?;
+        // Nothing is before the first day that can be written.
+        let earlier = if from == Day::FIRST {
+            Vec::new()
+        } else {
+            let start = Day(from.0 - (to.0 - from.0) - 1);
+            self.counts(start.max(Day::FIRST), Day(from.0 - 1))?
+        };
         let zeros = zeros(rows.iter().chain(&earlier));
         let sum = |rows: &[CounterRow]| {
             let mut totals = zeros.clone();

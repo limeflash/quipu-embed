@@ -974,6 +974,11 @@ fn the_statistics_of_a_person() {
             .stats(&period("2025-01-01", "2026-02-04", Step::Day))
             .is_ok()
     );
+    let whole = app
+        .me
+        .stats(&period("0001-01-01", "9999-12-31", Step::Month))
+        .unwrap();
+    assert_eq!((whole.totals.learns, whole.previous.learns), (3, 0));
     for wrong in [
         period("", "", Step::Day),
         period("2026-02-30", "2026-03-01", Step::Day),

@@ -15,11 +15,17 @@ const EPOCH: i64 = 719_468;
 pub(super) struct Day(pub(super) i64);
 
 impl Day {
+    /// 0001-01-01: a year is written with four digits.
+    pub(super) const FIRST: Day = Day(-719_162);
+    /// 9999-12-31.
+    const LAST: Day = Day(2_932_896);
+
     /// The day of a time in milliseconds, so many minutes east of UTC.
     pub(super) fn at(now: u64, offset: i32) -> Day {
         // The clock of a Memory gives no more than 2^53.
         let now = i64::try_from(now).unwrap_or(0);
-        Day((now + i64::from(offset) * MINUTE).div_euclid(DAY))
+        let day = Day((now + i64::from(offset) * MINUTE).div_euclid(DAY));
+        day.clamp(Day::FIRST, Day::LAST)
     }
 
     fn from_civil(year: i64, month: i64, day: i64) -> Day {
@@ -145,6 +151,13 @@ mod tests {
         assert_eq!(Day::at(midnight, 0).to_string(), "2026-01-01");
         assert_eq!(Day::at(midnight - 1, 180).to_string(), "2026-01-01");
         assert_eq!(Day::at(midnight, -60).to_string(), "2025-12-31");
-        assert_eq!(Day::at(0, i32::MIN).civil().0, -2114);
+        assert_eq!(Day::at(0, i32::MIN).to_string(), "0001-01-01");
+        assert_eq!(
+            Day::at(crate::json::MAX_NUMBER, 0).to_string(),
+            "9999-12-31"
+        );
+        let end = (Day::LAST.0 as u64) * DAY as u64;
+        assert_eq!(Day::at(end, 0).to_string(), "9999-12-31");
+        assert_eq!(Day::from_civil(1, 1, 1), Day::FIRST);
     }
 }

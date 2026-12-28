@@ -150,7 +150,7 @@ impl Memory {
             ..PurgeResult::default()
         };
         for user in due.iter().take(limit) {
-            match self.clean(user, true) {
+            match self.clean(user, self.erased(user), true) {
                 Ok(true) => result.cleaned += 1,
                 Ok(false) => {}
                 Err(_) => result.failed += 1,
@@ -231,7 +231,7 @@ impl UserMemory {
         memory.count_and(&self.id, erased, counted, move |memory, user| {
             if stale {
                 // A cleaning that fails is done by a later call, or by `purge`.
-                let _ = memory.clean(user, false);
+                let _ = memory.clean(user, erased, false);
             }
         });
         result
@@ -263,7 +263,7 @@ impl UserMemory {
         }
         let erased = self.memory.erased(&self.id);
         let numbers = Value::Arr(numbers.iter().map(|&n| n.into()).collect());
-        self.memory.update(&self.id, |current| {
+        self.memory.update(&self.id, erased, |current| {
             let args = vec![("n", numbers.clone())];
             let reply = self.memory.invoke("undo", state_of(current), args)?;
             result = UndoResult {
@@ -320,9 +320,9 @@ impl UserMemory {
             switched.write().map(Some)
         };
         if clear {
-            self.memory.update_erasing(&self.id, step)?;
+            self.memory.update_erasing(&self.id, erased, step)?;
         } else {
-            self.memory.update(&self.id, step)?;
+            self.memory.update(&self.id, erased, step)?;
         }
         let mut counted = Counted::default();
         counted.add("edited", removed as u64);
@@ -369,7 +369,7 @@ impl UserMemory {
         };
         match begun {
             Some(_) => self.memory.update_unless_erased(&self.id, erased, step)?,
-            None => self.memory.update_since(&self.id, erased, step)?,
+            None => self.memory.update(&self.id, erased, step)?,
         }
         counted.changes(&changes);
         self.memory.count(&self.id, erased, counted);
