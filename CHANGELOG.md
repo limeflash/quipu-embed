@@ -3,6 +3,19 @@
 One number for the core and both wrappers. What a core and a wrapper promise each other is in
 [docs/DESIGN.md](docs/DESIGN.md#versions). Every release says which contract it has and which record format it writes.
 
+## 0.3.1
+
+Contract 1. Reads and writes record format 1, as before.
+
+- Go: a call of the core is stopped after five seconds, an import after five minutes, and gives the error `core`; nothing is
+  saved. `Close` stops what still runs after five seconds. Until now a core that looped for ever
+  would have stopped the whole program, not one call. No core was seen to do that.
+- Go: every call of the core is slower for it. Three to seven times: a `Recall` over 200 notes took 19 ms instead of 4, over
+  200 of the longest notes 94 ms instead of 17. Its limit is 300 ms as before: an app with many long notes on a slow
+  server may need to raise `Limits.Recall`.
+- The core and the JavaScript wrapper only have the new version number. It is built into the `.wasm`, whose SHA-256 is
+  another one for that reason alone. An app may keep the core of 0.3.0 with this wrapper.
+
 ## 0.3.0
 
 Contract 1. Reads and writes record format 1, as before.

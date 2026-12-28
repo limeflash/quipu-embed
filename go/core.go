@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -18,11 +19,18 @@ import (
 const (
 	memoryPages  = 1024 // of 64 KiB: an instance has at most 64 MiB
 	maxInstances = 4
+	// callLimit is how long one call of the core may take before it is given up. It is far more than
+	// a call needs, also on a slow server: it is there for a core that never returns.
+	callLimit = 5 * time.Second
+	// importLimit is that of an import, where every note is compared with all before it: 200 long
+	// ones take seconds, more than a minute when the app allows a thousand notes or when wazero
+	// has no compiler for the processor.
+	importLimit = 5 * time.Minute
 )
 
-// core is what the wrapper needs of the core: one JSON request in, one JSON reply out.
+// core is what the wrapper needs of the core: one JSON request in, one JSON reply out, within limit.
 type core interface {
-	call(ctx context.Context, request []byte) ([]byte, error)
+	call(ctx context.Context, request []byte, limit time.Duration) ([]byte, error)
 	close() error
 }
 
@@ -36,6 +44,9 @@ type wasmCore struct {
 	slots   chan struct{} // one for each call that runs
 	closing chan struct{}
 	running sync.WaitGroup
+	alive   context.Context // of every call that runs; not that of a caller
+	stop    context.CancelFunc
+	grace   time.Duration // that close gives them: callLimit, but tests set it
 	once    sync.Once
 	closed  error // what closing the runtime gave
 
@@ -48,7 +59,11 @@ type wasmCore struct {
 }
 
 func newWasmCore(wasm []byte) *wasmCore {
+	alive, stop := context.WithCancel(context.Background())
 	return &wasmCore{
+		alive: alive,
+		stop:  stop,
+		grace: callLimit,
 		// The app may use its buffer again.
 		wasm:    bytes.Clone(wasm),
 		slots:   make(chan struct{}, min(maxInstances, runtime.GOMAXPROCS(0))),
@@ -60,7 +75,9 @@ func errClosed() error {
 	return &Error{Code: CodeCore, Err: errors.New("the memory is closed")}
 }
 
-func (c *wasmCore) call(ctx context.Context, request []byte) (answer []byte, err error) {
+func (c *wasmCore) call(
+	ctx context.Context, request []byte, limit time.Duration,
+) (answer []byte, err error) {
 	if !c.begin() {
 		return nil, errClosed()
 	}
@@ -79,9 +96,29 @@ func (c *wasmCore) call(ctx context.Context, request []byte) (answer []byte, err
 			answer, err = nil, &Error{Code: CodeCore, Err: panicked(recovered)}
 		}
 	}()
-	used, err = c.acquire()
+	host, compiled, used, err := c.prepare()
+	if err != nil {
+		return nil, &Error{Code: CodeCore, Err: err}
+	}
+	// One time limit for making the instance, which runs the start section of the module, and for
+	// the exchange. Not the context of the caller: a call that began is not interrupted by it.
+	timed, cancel := context.WithTimeout(c.alive, limit)
+	defer cancel()
+	if used == nil {
+		used, err = instantiate(timed, host, compiled)
+	}
 	if err == nil {
-		answer, err = used.exchange(request)
+		answer, err = used.exchange(timed, request)
+	}
+	// wazero closes the module when the context of a call ends, and may do so just after a call
+	// that returned well: past the limit neither the answer nor the instance is kept. While Err is
+	// nil, every call above has already told its watcher to stop, so none will close it later.
+	// The error is not wazero's: errors.Is takes that for a deadline of the caller.
+	if timed.Err() != nil {
+		if c.alive.Err() != nil {
+			return nil, errClosed()
+		}
+		err = errors.New("the core did not answer in time")
 	}
 	if err != nil {
 		return nil, &Error{Code: CodeCore, Err: err}
@@ -109,7 +146,15 @@ func (c *wasmCore) wait(ctx context.Context) error {
 	}
 	select {
 	case c.slots <- struct{}{}:
-		return nil
+		// Had Close begun too, select picked one of the two at random. Close must not wait for
+		// one more call.
+		select {
+		case <-c.closing:
+			<-c.slots
+			return errClosed()
+		default:
+			return nil
+		}
 	case <-c.closing:
 		return errClosed()
 	case <-ctx.Done():
@@ -117,15 +162,11 @@ func (c *wasmCore) wait(ctx context.Context) error {
 	}
 }
 
-// acquire takes an idle instance or makes one, compiling the module first if need be. A compile
-// that failed is tried again by the next call.
-func (c *wasmCore) acquire() (*instance, error) {
-	compiledRuntime, compiled, idle, err := c.prepare()
-	if err != nil || idle != nil {
-		return idle, err
-	}
-	// The wazero context is not that of the caller: a call that began is not interrupted.
-	module, err := compiledRuntime.InstantiateModule(context.Background(), compiled,
+// instantiate makes an instance of the compiled module.
+func instantiate(
+	ctx context.Context, host wazero.Runtime, compiled wazero.CompiledModule,
+) (*instance, error) {
+	module, err := host.InstantiateModule(ctx, compiled,
 		wazero.NewModuleConfig().WithName("").WithStartFunctions())
 	if err != nil {
 		return nil, fmt.Errorf("instantiate the core: %w", err)
@@ -138,14 +179,19 @@ func (c *wasmCore) acquire() (*instance, error) {
 	return made, nil
 }
 
+// prepare gives the runtime, the compiled module and an idle instance if there is one. It compiles
+// the module first if need be; a compile that failed is tried again by the next call.
 func (c *wasmCore) prepare() (wazero.Runtime, wazero.CompiledModule, *instance, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.compiled == nil {
 		if c.runtime == nil {
-			// Without WithCloseOnContextDone, which makes every call several times slower.
+			// WithCloseOnContextDone makes every call several times slower. Without it a core that
+			// loops stops the whole program: Go cannot interrupt machine code, and garbage
+			// collection waits for it.
 			c.runtime = wazero.NewRuntimeWithConfig(context.Background(),
-				wazero.NewRuntimeConfig().WithMemoryLimitPages(memoryPages))
+				wazero.NewRuntimeConfig().WithMemoryLimitPages(memoryPages).
+					WithCloseOnContextDone(true))
 		}
 		compiled, err := c.runtime.CompileModule(context.Background(), c.wasm)
 		if err != nil {
@@ -201,8 +247,7 @@ func exportsOf(module api.Module) (*instance, error) {
 
 // exchange writes the request, calls the core and copies its reply out of the memory, which the
 // next call writes over.
-func (i *instance) exchange(request []byte) ([]byte, error) {
-	ctx := context.Background()
+func (i *instance) exchange(ctx context.Context, request []byte) ([]byte, error) {
 	memory := i.module.ExportedMemory("memory")
 	result, err := i.alloc.Call(ctx, uint64(len(request)))
 	if err != nil {
@@ -231,14 +276,18 @@ func (i *instance) exchange(request []byte) ([]byte, error) {
 	return bytes.Clone(view), nil
 }
 
-// close waits for the calls that run and frees everything.
+// close waits for the calls that run, for callLimit at most: then it stops them. A compiling of the
+// core is waited for to its end. It frees everything.
 func (c *wasmCore) close() error {
 	c.once.Do(func() {
 		c.mu.Lock()
 		c.done = true
 		c.mu.Unlock()
 		close(c.closing)
+		timer := time.AfterFunc(c.grace, c.stop)
 		c.running.Wait()
+		timer.Stop()
+		c.stop()
 
 		c.mu.Lock()
 		defer c.mu.Unlock()

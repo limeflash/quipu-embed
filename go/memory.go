@@ -202,8 +202,8 @@ func (m *Memory) Purge(ctx context.Context, limit int) (PurgeResult, error) {
 	return result, nil
 }
 
-// Close waits for the calls of the core that run and frees it. Later calls of the core fail with
-// CodeCore. It is safe to call twice.
+// Close waits for the calls of the core that run, stops them after five seconds, and frees it.
+// Later calls of the core fail with CodeCore. It is safe to call twice.
 func (m *Memory) Close() error {
 	return m.core.close()
 }

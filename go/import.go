@@ -75,7 +75,7 @@ func (m *Memory) importFailure(ctx context.Context, err error) error {
 
 // canImport asks the core for an import of nothing: one from before 0.3.0 refuses even that.
 func (m *Memory) canImport(ctx context.Context) bool {
-	data, err := m.core.call(ctx, []byte(`{"do":"import","notes":[]}`))
+	data, err := m.core.call(ctx, []byte(`{"do":"import","notes":[]}`), callLimit)
 	// A core that fails here has not said that it lacks the call.
 	if err != nil {
 		return true
