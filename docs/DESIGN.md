@@ -373,7 +373,8 @@ quipu-embed = { git = "https://github.com/limeflash/quipu-embed", tag = "v0.4.0"
 ```rust
 let memory = Memory::new(store, Options { rules, ..Options::default() });   // Clone, Send + Sync
 let m = memory.user("me")?;                                  // an empty id is an error
-let recalled = m.recall(message);                            // block, used, total, error
+let asked = memory.asks(&message);                           // the person asks to remember or to forget
+let recalled = m.recall(&message);                           // block, used, total, error
 
 match m.prepare_learn(LearnInput { message, before, from, people }) {
     Prepared::Ask(learning) => {                             // Send + 'static: may go to another thread
@@ -390,7 +391,6 @@ let on = m.enabled()?;
 m.set_enabled(false, true)?;                                 // the second: also remove every note
 let stats = m.stats(&Period { from, to, by: Step::Day })?;
 m.forget()?;
-let asked = memory.asks(message);
 let purged = memory.purge(100)?;                             // cleaned, failed, more
 ```
 

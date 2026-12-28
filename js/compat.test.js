@@ -148,10 +148,9 @@ test('the native API reads what each core wrote', native, async () => {
     for (const [index, { step, now, state }] of records.entries()) {
       const [read, added] = lines.slice(2 * index);
       assert.equal(read, JSON.stringify(state), step);
-      const back = await ask(core, { do: 'prune', state: JSON.parse(added), now });
-      assert.equal(JSON.stringify(back.state), added, step);
-      assert.equal(back.state.notes.at(-1).text, 'Любит вестерны', step);
-      assert.deepEqual(back.state.notes.slice(0, -1), state.notes, step);
+      // The whole record is what the core makes of the same change.
+      const same = await ask(core, { do: 'add', text: 'Любит вестерны', people: [], state, now });
+      assert.equal(added, JSON.stringify(same.state), step);
     }
   }
 });

@@ -121,28 +121,36 @@ impl Store for MemoryStore {
 /// Gives the replies it was told to, in order; after the last one it finds nothing new.
 #[derive(Debug, Default)]
 pub struct ScriptedModel {
-    replies: Mutex<VecDeque<ModelReply>>,
-    requests: Mutex<Vec<ModelRequest>>,
+    script: Mutex<Script>,
+}
+
+#[derive(Debug, Default)]
+struct Script {
+    replies: VecDeque<ModelReply>,
+    requests: Vec<ModelRequest>,
 }
 
 impl ScriptedModel {
     /// A model with these replies.
     pub fn new<R: Into<ModelReply>>(replies: impl IntoIterator<Item = R>) -> ScriptedModel {
         ScriptedModel {
-            replies: Mutex::new(replies.into_iter().map(Into::into).collect()),
-            requests: Mutex::default(),
+            script: Mutex::new(Script {
+                replies: replies.into_iter().map(Into::into).collect(),
+                requests: Vec::new(),
+            }),
         }
     }
 
     /// Takes the next reply.
     pub fn ask(&self, request: &ModelRequest) -> ModelReply {
-        lock(&self.requests).push(request.clone());
-        let reply = lock(&self.replies).pop_front();
+        let mut script = lock(&self.script);
+        script.requests.push(request.clone());
+        let reply = script.replies.pop_front();
         reply.unwrap_or_else(|| r#"{"said":[],"changes":[]}"#.into())
     }
 
-    /// What it was asked so far.
+    /// What it was asked so far: the first request got the first reply.
     pub fn requests(&self) -> Vec<ModelRequest> {
-        lock(&self.requests).clone()
+        lock(&self.script).requests.clone()
     }
 }

@@ -1,6 +1,6 @@
 //! Does a store keep the promises that `Store` makes? A mistake in its SQL loses notes in silence.
 
-use std::{sync::Barrier, thread};
+use std::{sync::Barrier, thread, time::Duration};
 
 use super::StoreError;
 use crate::{CounterRow, CountsQuery, Store};
@@ -12,6 +12,7 @@ const THREADS: usize = 8;
 const WRITES: usize = 10;
 /// How often a thread tries again when the database is busy.
 const BUSY: usize = 20;
+const PAUSE: Duration = Duration::from_millis(10);
 /// More than all the threads can need: somebody succeeds in every round.
 const ATTEMPTS: usize = 10 * THREADS * WRITES;
 
@@ -62,14 +63,14 @@ pub fn check_store(store: &(impl Store + ?Sized)) -> Result<(), String> {
     let due = done("due", store.due(u64::MAX >> 11, 1))?;
     ensure(due.is_empty(), "the store is not empty: a record is due")?;
 
-    revisions(store)?;
-    purges(store)?;
-    counters(store)?;
-    together(store)?;
-    for user in [FIRST, SECOND, THIRD] {
-        done("forget", store.forget(user))?;
-    }
-    Ok(())
+    let found = revisions(store)
+        .and_then(|()| purges(store))
+        .and_then(|()| counters(store))
+        .and_then(|()| together(store));
+    // Also after a fault, which is what the app must hear of first.
+    let users = [FIRST, SECOND, THIRD].into_iter();
+    let cleaned = users.map(|user| done("forget", store.forget(user)));
+    found.and(cleaned.collect::<Vec<_>>().into_iter().collect())
 }
 
 /// A save with this revision must be refused and change nothing.
@@ -141,6 +142,10 @@ fn purges(store: &(impl Store + ?Sized)) -> Checked {
     due(time + 9, 10, &[THIRD, SECOND, FIRST], order)?;
     let limit = "due does not give the oldest ones within its limit";
     due(time + 9, 2, &[THIRD, SECOND], limit)?;
+    let saved = done("save", store.save(THIRD, "{}", None, Some(time + 5)))?;
+    let refused = "a save that was refused changed when the record is due";
+    ensure(!saved, "save wrote a new record over one that is there")?;
+    due(time, 10, &[THIRD], refused)?;
     purge(THIRD, None)?;
     let none = "due gives a record that has no purge_at";
     due(time + 9, 10, &[SECOND, FIRST], none)
@@ -234,7 +239,10 @@ fn patient<T>(what: &str, mut act: impl FnMut() -> Result<T, StoreError>) -> Che
     let mut left = BUSY;
     loop {
         match act() {
-            Err(_) if left > 0 => left -= 1,
+            Err(_) if left > 0 => {
+                left -= 1;
+                thread::sleep(PAUSE);
+            }
             result => return done(what, result),
         }
     }

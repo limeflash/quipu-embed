@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{Action, Author, Change, Erased, Error, Job, Memory, Tokens, days::Day};
+use crate::json::MAX_NUMBER;
 
 pub(super) const FAILED: &str = "failed_";
 
@@ -14,7 +15,8 @@ impl Counted {
     pub(super) fn add(&mut self, name: &str, value: u64) {
         if value > 0 {
             let sum = self.0.entry(name.to_owned()).or_default();
-            *sum = sum.saturating_add(value);
+            // A database may have signed numbers, and other languages have none above this.
+            *sum = sum.saturating_add(value).min(MAX_NUMBER);
         }
     }
 

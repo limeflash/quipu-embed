@@ -92,7 +92,7 @@ let memory = Memory::new(store, Options { rules, ..Options::default() });
 let mine = memory.user("me")?;
 
 // Before the answer: what the assistant should know. It never fails the answer; the reason is in `error`.
-let recalled = mine.recall(message);
+let recalled = mine.recall(&message);
 
 // Beside the answer, on a thread or a task of your own: what is worth remembering.
 if let Prepared::Ask(learning) = mine.prepare_learn(LearnInput { message, before, from, people }) {

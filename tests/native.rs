@@ -6,6 +6,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst},
+        mpsc,
     },
     thread,
 };
@@ -456,7 +457,12 @@ fn nothing_comes_back_after_forget() {
                     let me = me.clone();
                     let mut thread = thread.lock().unwrap();
                     if thread.is_none() {
-                        *thread = Some(thread::spawn(move || me.forget().unwrap()));
+                        let (begun, begins) = mpsc::channel();
+                        *thread = Some(thread::spawn(move || {
+                            begun.send(()).unwrap();
+                            me.forget().unwrap();
+                        }));
+                        begins.recv().unwrap();
                         // Long enough to forget, if nothing makes it wait.
                         thread::sleep(std::time::Duration::from_millis(20));
                     }
@@ -1051,7 +1057,8 @@ fn many_threads_lose_nothing() {
                 for note in 0..5 {
                     let message = format!("Fact {thread}.{note} about tea");
                     // Three lost races in a row are an error, and the app may try again.
-                    while code(&learn(me, &message)) == Some(&Code::Conflict) {}
+                    let learned = (0..1000).any(|_| learn(me, &message).error.is_none());
+                    assert!(learned, "{message}");
                     me.recall(&message);
                 }
             });
@@ -1146,6 +1153,7 @@ enum Fault {
     WritesOverARecord,
     TakesAnyRevision,
     RefusesButWrites,
+    RefusesButMovesTheTime,
     StartsRevisionsAgain,
     KeepsTheRevision,
     CutsTheText,
@@ -1201,6 +1209,10 @@ impl Store for Faulty {
                 self.inner.save(user, data, real, purge_at)?;
                 Ok(false)
             }
+            Fault::RefusesButMovesTheTime if rev != real && purge_at.is_some() => {
+                self.revisions.lock().unwrap().insert("moved".into(), 1);
+                Ok(false)
+            }
             Fault::StartsRevisionsAgain => {
                 let mut revisions = self.revisions.lock().unwrap();
                 if rev != real.and(revisions.get(user).copied()) {
@@ -1229,6 +1241,9 @@ impl Store for Faulty {
                 let mut due = self.inner.due(now, limit)?;
                 due.sort();
                 Ok(due)
+            }
+            Fault::RefusesButMovesTheTime if !self.revisions.lock().unwrap().is_empty() => {
+                Ok(Vec::new())
             }
             Fault::DueOverTheLimit => self.inner.due(now, usize::MAX),
             Fault::DueBeforeItsTime => self.inner.due(now + 1, limit),
@@ -1297,6 +1312,7 @@ fn a_store_that_breaks_a_promise_is_found() {
         (WritesOverARecord, "over one that is there"),
         (TakesAnyRevision, "no longer the latest"),
         (RefusesButWrites, "refused changed the record"),
+        (RefusesButMovesTheTime, "changed when the record is due"),
         (StartsRevisionsAgain, "revision from before forget"),
         (KeepsTheRevision, "did not change the revision"),
         (CutsTheText, "another text"),
@@ -1319,5 +1335,13 @@ fn a_store_that_breaks_a_promise_is_found() {
         };
         let found = check_store(&store).expect_err(&format!("{fault:?}"));
         assert!(found.contains(words), "{fault:?}: {found}");
+        if fault != ForgetKeepsTheRecord && fault != ForgetKeepsCounters {
+            let left = days("0001-01-01", "9999-12-31");
+            assert_eq!(store.inner.counts(&left).unwrap(), [], "{fault:?}");
+            assert!(
+                store.inner.load("check-store-1").unwrap().is_none(),
+                "{fault:?}"
+            );
+        }
     }
 }
