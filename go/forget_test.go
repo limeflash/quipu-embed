@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -338,14 +339,20 @@ func TestTwoFirstMessagesAtOnceAreBothKept(t *testing.T) {
 	}
 }
 
-// Every Learn has asked the model when everything is forgotten.
+// Every Learn has asked the model when everything is forgotten. Half of the answers come beside the
+// Forget, for the race detector, and half when it is over.
 func TestForgetEndsManyLearnsAtOnce(t *testing.T) {
 	const many = 4
-	asked, release := make(chan struct{}, many), make(chan struct{})
+	asked, beside, after := make(chan struct{}, many), make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
 	f := newFixture(t, withModel(
 		func(context.Context, quipuembed.ModelRequest) (quipuembed.ModelReply, error) {
+			held := after
+			if calls.Add(1) <= many/2 {
+				held = beside
+			}
 			asked <- struct{}{}
-			<-release
+			<-held
 			return quipuembed.ModelReply{Text: answer(adds("Любит вестерны", "люблю вестерны"))}, nil
 		}))
 	var waiting sync.WaitGroup
@@ -355,9 +362,9 @@ func TestForgetEndsManyLearnsAtOnce(t *testing.T) {
 	for range many {
 		<-asked
 	}
-	// Beside the forget, for the race detector.
-	waiting.Go(func() { close(release) })
+	waiting.Go(func() { close(beside) })
 	check(t, f.user.Forget(bg))
+	close(after)
 	waiting.Wait()
 	if left := savedData(t, f.store, "reader"); left != "" {
 		t.Fatalf("left: %s", left)
@@ -448,13 +455,16 @@ func TestForgetBeforeTheFirstReadEndsEveryCallThatWrites(t *testing.T) {
 // The store ignores its context: the empty record comes after the Forget, but no note does.
 func TestAFirstSaveThatIsLateBringsNoNote(t *testing.T) {
 	store := hooked()
-	release, done := make(chan struct{}), make(chan struct{})
+	release, done := make(chan struct{}), make(chan struct{}, 1)
+	var saves atomic.Int32
 	store.save = func(
 		ctx context.Context, user, data string, rev int64, purgeAt time.Time,
 	) (bool, error) {
-		defer close(done) // a second save would panic
+		saves.Add(1)
 		<-release
-		return store.Store.Save(ctx, user, data, rev, purgeAt)
+		saved, err := store.Store.Save(ctx, user, data, rev, purgeAt)
+		done <- struct{}{}
+		return saved, err
 	}
 	f := newFixture(t, withStore(store), withLimits(shortLearn))
 	wantCode(t, learn(f.user, "Я люблю вестерны").Err, quipuembed.CodeTimeout)
@@ -463,8 +473,8 @@ func TestAFirstSaveThatIsLateBringsNoNote(t *testing.T) {
 	<-done
 	time.Sleep(settle)
 	wantNoNotes(t, store.Store, "reader")
-	if len(f.model.Requests()) != 0 {
-		t.Fatal("the model was asked")
+	if saves.Load() != 1 || len(f.model.Requests()) != 0 {
+		t.Fatalf("%d saves, %d requests", saves.Load(), len(f.model.Requests()))
 	}
 }
 
