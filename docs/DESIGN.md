@@ -35,7 +35,8 @@ app ── js/ or go/ (wrapper: storage, model call, retries, statistics) ──
 - `before` is the previous text of a note that the **model** replaced, one step back: "used to dislike horror, now likes
   it"; `beforeFrom` is the conversation that text came from. An edit by hand is a correction and sets neither.
 - `epoch` grows with every `clear`, `drop` and `switch`. What was learned from a state of another epoch is not written:
-  deleting and switching off always win over a `learn` that began earlier.
+  deleting and switching off always win over a `learn` that began earlier. The core begins a record at 1; the wrappers
+  for JavaScript and Go begin it at a random number, which tells a record made again from the one before: see Forget.
 - `log` holds the last 50 changes with the whole previous note, which is what undo needs. `n` comes from
   `nextChange`, grows and never repeats, also after `clear`.
   An entry lives one day: any call that gives a state drops older ones, and `recall` says `stale: true` when there are
@@ -245,18 +246,21 @@ await memory.admin.stats({ from, to, by: "month" });
 - `store`: `load(user) -> {data, rev} | null` (null only when there is no record: a record that cannot be read or
   decrypted must throw), `save(user, data, rev | null, purgeAt | null) -> boolean` (false: someone else wrote first),
   `due(now, limit) -> [user]` (records whose `purgeAt` has come), `count(user, day, counters)` (adds), `counts({user?, from, to}) -> [{user, day, …counters}]`,
-  `forget(user)`. `data` is a string.
+  `forget(user)`. `data` is a string. `rev` changes with every save, and a record made again never gets a revision that an
+  earlier one had: a random number or a new UUID for every save is enough, a counter that starts again at 1 is not.
 - Encryption and the number of its key belong to the store: `data` is an opaque string to everyone else.
 - `model({system, user, schema, signal}) -> {text, tokensIn, tokensOut}`. `schema` is a JSON schema of the reply as text,
   undefined with a core before 0.4.0: see The schema of the reply.
 - `recall` and `learn` never throw because of the store, the model or the core: they give an empty result with
   `error: "<code>"`. Wrong arguments and the person's own edits do throw (`MemoryError` with `code`).
 - `learn` reads, asks the model, then applies the answer to a **fresh** read and saves; when `save` says false it reads
-  and applies again, three times at most, without asking the model again. Nothing changed: nothing is saved.
+  and applies again, three times at most, without asking the model again. Nothing changed: nothing is saved. For a
+  person without a record it first saves an empty one, before the model is asked: see Forget.
 - `learn` stops after `limits.learnMs` (20,000) or on `signal`; the codes are `timeout` and `aborted`.
 - `recall` waits for the store no longer than `limits.recallMs` (300), then gives an empty block with `timeout`.
 - A store that throws, a record that is damaged and one that is newer than the core are errors (`store`, `state`, `newer`),
-  never an empty memory, and nothing is written over them. When the record was there before the model was asked and is gone after, `learn` writes nothing.
+  never an empty memory, and nothing is written over them.
+- `forget` removes the record and the counters, and what began before it brings no note back: see Forget.
 - `await memory.asks(message)` tells, without a model and without the store, that the person directly asks to remember
   or to forget. Then the app waits for `learn` first and answers after it; otherwise the two run side by side.
 - `await memory.purge({ limit })` cleans records that are due and gives `{cleaned, failed, more}`; for a scheduled job.
@@ -312,6 +316,8 @@ second process. The core and the JavaScript wrapper stay without dependencies.
   caller's values and ends in time; `Recall` and `Learn` return on time even when they ignore it, and what they leave
   behind starts no write after that. A `Save` that had already begun is the store's to stop: one that ignores its context may
   still commit after the caller was told `timeout`.
+- **Tokens of a note written by hand** count even when the note is then refused or cannot be saved, as those of a
+  `learn` do, in JavaScript too. Only after a `forget` nothing is counted.
 - **The model** also gets the id of the person, so that an app can charge the call to the right budget.
 - **Revisions** are `int64`, zero for "no record". A store must not give a record made again a revision that an earlier
   one had: a random number for every save is enough.
@@ -359,6 +365,114 @@ second process. The core and the JavaScript wrapper stay without dependencies.
 **Projects are kept apart** by the store: a `Memory` knows one store, and nothing is shared between two of them. An app
 that keeps several projects in one database gives each its own store value, bound to the project, or puts the project into
 the id of the person. The core keeps nothing between calls.
+
+## Forget
+
+For the wrappers in JavaScript and Go, since 0.4.0. The native API has its own way, described there.
+
+**The promise: no note comes back from work that began before a `forget`**, in this process or in another one over the
+same store. Until 0.4.0 it did. A call loads the record, works, for up to 20 seconds when it asks the model, and saves
+with the revision it loaded. After a `forget` there is nothing to compare: "there was no record" is true again, and a
+retry takes the empty place, or the record somebody began meanwhile, for the one it knew.
+
+### How a call notices
+
+Two rules, and both live in the store, so they hold between processes:
+
+1. **A note is only ever saved over a revision.** A save with `rev: null` writes nothing but an empty record. A call
+   that may write and finds no record begins one: it saves `{"v":1,"on":true,"epoch":<random>,"next":1,…}` with no
+   notes, and goes on from there. When that save says false, somebody else has begun the record, and the call takes theirs.
+2. **A record knows which life it belongs to.** Its `epoch` begins at a random whole number from 2^32 to 2^52, and
+   `clear`, `drop` and `switch` add one to it as before. A call keeps the `epoch` it began with. A later read, of the
+   answer or of a retry, belongs to the same life when its `epoch` is the same or up to 2^20 higher. No record, or
+   one of another life: the person was forgotten, the call writes nothing and **begins no record again**.
+
+The check and the save cannot be torn apart: a `forget` between them removes the revision, and the save is refused.
+
+Revisions alone would not do. After a save by another device and after a `forget` with a new record the revision is
+"another one" in both cases; the first must merge, the second must not. `epoch` tells them apart, and the core
+already refuses an answer when it differs from that of `seen` (`stale`), in every release so far.
+
+This is no new format. The field, its type and its meaning, "equal, or something was erased", are the same, and every core
+since the first reads any whole number from 1 to 2^53 - 1 there. The text for the model does not have it.
+The wrapper takes the empty record from the core (`prune` of nothing) and only puts the number in; the core has
+no source of random numbers. `now` instead of a random number would be worse: two processes, or a clock set back, can have the same.
+
+**Inside one `Memory` there is also a mark.** While calls for a person run, `forget` marks them, before it asks the store to
+erase. A marked call saves no note and no counters. This needs no lock: a call looks at the mark after its empty record is
+saved and before each save of notes, so either it sees the mark, or its record was there before `forget` erased it. The marks go with the calls, nothing grows.
+When the store then fails to erase, `forget` is an error and the marked calls have stopped all the same: the person asked for that.
+
+### What each call does
+
+| Call | No record at the start | Forgotten meanwhile |
+|---|---|---|
+| `learn` | begins one before the model is asked | empty result, `error: null`, as until now |
+| `notes.add` | a dry run, then begins one, then asks the model | the error `stale` |
+| `notes.import` | begins one before the core works, which can take seconds | the error `stale` |
+| `clear`, `drop`, `setEnabled` | begins one, then changes it | the error `stale` |
+| `notes.edit`, `notes.remove`, `undo` | writes nothing, as until now | the error `stale` |
+| `recall`, lists, `export`, `enabled`, `stats`, `asks` | write nothing | give what they had read |
+| cleaning after `recall`, `purge` | writes nothing | writes nothing: it makes only smaller what it has just read |
+
+- **`stale` is a new error** of the edits by hand: the note was not written, because everything was erased after the call
+  began. Until now it was only a refusal.
+- **`clear`, `drop` and `switch` beside a `learn`** win as before, by `epoch`.
+- **Beside a `notes.add` that asks the model** a `clear` did not win: the note was written after it. Now any change of
+  `epoch` ends such an `add` with `stale`. The record does not say whether it was a `clear`, a `drop` or a `switch`, so an
+  `add` can also fail because a conversation was dropped in the same second or two. The app is told and can repeat it; a note
+  that returned after "clear" would say nothing. Without the model, and in an import, a changed `epoch` of the same life merges as before.
+- **Two devices** that write at once merge as before, also when both send the first message of a new person: one begins the record, the other goes on with it.
+
+### What it costs
+
+- **One more save, once in the life of a record**, about 110 bytes, before the first question to the model. An edit or an
+  import also reads once more then. A person who has a record pays nothing: the same loads and saves as before.
+- **An empty record for people from whom nothing was learned**, also when the model failed. Counters with the id of the
+  person were there already, one row for each day. `forget` removes both. An app that counts records to know how many
+  people have notes must look at `stats` instead. `export` gives an empty record where it gave null.
+- `purgeAt` of an empty record is null, so `due` never names it.
+- **Dry runs** and refused notes begin nothing. An import in which every note is refused leaves an empty record.
+- **Memory switched off** is a record, so `learn` finds one, asks no model and saves nothing.
+- **Statistics** do not change: the empty record is not counted. A store that cannot write now fails a first `learn` before the model is paid for.
+
+### What remains
+
+- **Between processes, a `forget` for a person who has no record**, in the milliseconds between a call's reading of nothing and
+  its save of the empty record. The erasing of nothing leaves no trace that another process could see, so for it the call begins
+  when its empty record is saved. Inside one `Memory` the mark covers this. Only a trace that `forget` leaves could close it: see below.
+- **Counters have no revision.** A call that finds out that the person was forgotten counts nothing. One that had finished, or a
+  `recall`, can still add its numbers after a `forget`, from another process or in the instant between the look at the mark and
+  the write. That is a row with numbers and the id of the person, never text; the next `forget` removes it.
+- **An empty record** can be left after a `forget` in the same way: a random number, no notes.
+- **A save that ignores its limit of time** is no exception: it carries a revision that is gone.
+- **Wrappers from before 0.4.0 beside new ones.** The old one can still bring a note back when it found no record. When it
+  had read a record begun by a new one, the core refuses its answer after a `forget`. The new one does not recognise a record
+  that an old one made again when it knew one that an old one began: both begin at 1. So the promise holds when every process has
+  the new wrapper, for older records too: a small `epoch` is never in the life of a new one.
+- **The native API begins records at 1** and guards them within its process only. Beside it over one store the promise does not hold.
+- **A store that uses a revision twice** breaks this, and could already write an old record over a new one. The rule was written
+  down for Go and Rust only; now it is for JavaScript too.
+- **Chance**: another life is taken for the same one when the new number falls into the 2^20 after the old: once in four thousand million times that a `forget` and a new record meet a running call.
+- Copies that the store keeps, backups and logs, are the business of the app. An app that repeats a call after a `forget` begins new work.
+
+### Other ways
+
+| | Why not |
+|---|---|
+| The empty record, compared by revision only | Cannot tell a record made again from a save by another device |
+| `forget` leaves a mark in place of the record | Closes the first window above, but the id of everyone who asked to be forgotten stays for ever; "a mark appeared" looks like "another device began a record", so a first message would be lost or a note would return; and erasing and marking are two steps of the store, with a gap between them |
+| Counts of `forget` in the program, with a lock, as in the native API | Holds in one process only, and servers run several |
+| A new method of the store, for example "save unless forgotten since" | Closes everything, but every app has to write it, and until it does nothing is protected |
+| Load again just before the save | Makes the gap shorter and closes nothing |
+
+### Tests
+
+Each sequence runs in both wrappers with one `Memory` and with two over one store, and each must fail when the two rules are
+taken out: `forget` while the model thinks, and right before a save, for `learn`, `add` and `import`, with a record, without one, and
+with a new record begun by another call; `clear`, `drop` and `switch` beside each; `undo` and edits; counters after `forget`; two
+first messages at once, which must both be kept. For two of them, "no record" and `forget` before the very first save, the
+test states the gap described above.
 
 ## Native API (Rust)
 
@@ -649,7 +763,7 @@ module in a folder under a tag of its own, so the same commit also gets `go/vX.Y
 ```
 
 `contract` is the number of the agreement between a core and a wrapper: the calls, their arguments and replies, and
-the parts of a record a wrapper looks at (`on`, `notes`, `log`). `reads` are the record formats (`v`) this core reads,
+the parts of a record a wrapper looks at (`on`, `notes`, `log`, and since 0.4.0 `epoch`). `reads` are the record formats (`v`) this core reads,
 `writes` the one it writes.
 
 **Before its first use of a core a wrapper asks for this**, and refuses a core whose contract it does not name with
