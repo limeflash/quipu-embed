@@ -86,7 +86,7 @@ func (n Notes) Add(ctx context.Context, text string, options AddOptions) ([]Chan
 		return m.byHand(ctx, n.user, "add", plain, nil)
 	}
 	var prompt promptReply
-	sort := map[string]any{"text": text, "rules": rules, "people": people}
+	sort := map[string]any{"text": text, "rules": rules, "people": people, "schema": true}
 	if err := m.invoke(ctx, "sort", state, sort, &prompt); err != nil {
 		return nil, err
 	}

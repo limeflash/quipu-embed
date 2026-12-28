@@ -36,6 +36,22 @@ test('learn, recall and undo', options, async () => {
   assert.deepEqual([count.added, count.undone], [1, 1]);
 });
 
+test('the model gets the schema of its reply', options, async () => {
+  const { user, memory, model } = real();
+  await user.learn({ message: 'Кстати, я не люблю ужасы.' });
+  await user.notes.add('Любит вестерны');
+  const { version } = await memory.version();
+  const older = version === null || /^0\.[0-3]\./.test(version);
+  for (const [at, first] of [[0, 'said'], [1, 'group']]) {
+    const { schema } = model.requests[at];
+    if (older) {
+      assert.equal(schema, undefined);
+    } else {
+      assert.equal(Object.keys(JSON.parse(schema).properties)[0], first);
+    }
+  }
+});
+
 test('notes by hand, the fallback group and refusals', options, async () => {
   const { user, model } = real();
   const { changes } = await user.notes.add('Любит вестерны');

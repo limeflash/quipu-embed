@@ -46,7 +46,7 @@ function asSent(note) {
  * Asks the model for the group and the person of a note. Null when it gives no answer in time.
  *
  * @param {Context} context
- * @param {{ system: string, user: string }} prompt
+ * @param {{ system: string, user: string, schema?: string }} prompt
  * @param {{ tokensIn: number, tokensOut: number }} spent
  * @returns {Promise<string | null>}
  */
@@ -120,7 +120,7 @@ export function createEdits(context, user) {
     const plain = { text, rules, people, group: '', person: '' };
     // A dry run: a note the core refuses, a password for one, must not reach the model.
     await invoke('add', state, plain);
-    const prompt = await invoke('sort', state, { text, rules, people });
+    const prompt = await invoke('sort', state, { text, rules, people, schema: true });
     const spent = { tokensIn: 0, tokensOut: 0 };
     const answer = await sortAnswer(context, prompt, spent);
     if (answer === null) {

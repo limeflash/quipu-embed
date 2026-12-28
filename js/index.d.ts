@@ -161,6 +161,11 @@ export interface Store {
 export interface ModelRequest {
   system: string;
   user: string;
+  /**
+   * A JSON schema of the reply as text, for a model that can be held to one; undefined with a core
+   * before 0.4.0. `JSON.parse` keeps the order of its fields, which matters.
+   */
+  schema?: string;
   signal: AbortSignal;
 }
 

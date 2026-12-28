@@ -39,7 +39,9 @@ func (m *Memory) askModel(
 	ctx context.Context, user string, prompt *promptReply, tokens *spent,
 ) (string, error) {
 	answer, err := guard(ctx, CodeModel, func() (ModelReply, error) {
-		return m.model(ctx, ModelRequest{UserID: user, System: prompt.System, User: prompt.User})
+		return m.model(ctx, ModelRequest{
+			UserID: user, System: prompt.System, User: prompt.User, Schema: prompt.Schema,
+		})
 	})
 	if err != nil {
 		return "", err
@@ -140,6 +142,7 @@ func (m *Memory) learnOnce(
 	var prompt promptReply
 	err = m.invoke(ctx, "prepare", seen, map[string]any{
 		"message": input.Message, "before": input.Before, "people": people, "rules": rules,
+		"schema": true,
 	}, &prompt)
 	if err != nil {
 		return none, err

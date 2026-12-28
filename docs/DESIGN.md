@@ -60,10 +60,10 @@ Common input: `state`, `now` (ms), `limits` (`notes` 200, `text` 400 characters,
 
 | `do` | Also takes | Gives |
 |---|---|---|
-| `prepare` | `message`, `before` (the assistant's previous reply, may be empty; its last 2000 characters count), `rules`, `people` | `system`, `user`: the request to the model; `asked`: `"remember"`, `"forget"` or null |
+| `prepare` | `message`, `before` (the assistant's previous reply, may be empty; its last 2000 characters count), `rules`, `people`, `schema` (optional) | `system`, `user`: the request to the model; `asked`: `"remember"`, `"forget"` or null; with `"schema":true` also `schema`, a JSON schema of the reply as text |
 | `apply` | `message`, `answer` (the model's text), `seen` (the state `prepare` was given), `rules`, `people`, `from` | `state`, `changes`, `refused`, `asked` |
 | `recall` | `message` | `block`, `used` (`[{id, text}]`), `total`, `stale` |
-| `sort` | `text`, `rules`, `people` | `system`, `user`: asks the model for the group and the person of a note written by hand |
+| `sort` | `text`, `rules`, `people`, `schema` (optional) | `system`, `user`, `schema` when asked for: asks the model for the group and the person of a note written by hand |
 | `add` | `text`, `group`, `person`, or `answer` (the reply to `sort`) with `rules`, `people` | `state`, `changes` |
 | `import` | `notes`: up to 200 of `{text, group, person, created}`, `rules`, `people` | `state`, `results`: see Import |
 | `edit` | `id`, `text`, `group` (optional) | `state`, `changes` |
@@ -247,7 +247,8 @@ await memory.admin.stats({ from, to, by: "month" });
   `due(now, limit) -> [user]` (records whose `purgeAt` has come), `count(user, day, counters)` (adds), `counts({user?, from, to}) -> [{user, day, …counters}]`,
   `forget(user)`. `data` is a string.
 - Encryption and the number of its key belong to the store: `data` is an opaque string to everyone else.
-- `model({system, user, signal}) -> {text, tokensIn, tokensOut}`.
+- `model({system, user, schema, signal}) -> {text, tokensIn, tokensOut}`. `schema` is a JSON schema of the reply as text,
+  undefined with a core before 0.4.0: see The schema of the reply.
 - `recall` and `learn` never throw because of the store, the model or the core: they give an empty result with
   `error: "<code>"`. Wrong arguments and the person's own edits do throw (`MemoryError` with `code`).
 - `learn` reads, asks the model, then applies the answer to a **fresh** read and saves; when `save` says false it reads

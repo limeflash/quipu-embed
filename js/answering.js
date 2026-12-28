@@ -19,7 +19,7 @@ import { MemoryError, badInput, failureCode } from './errors.js';
  * One call of the model.
  *
  * @param {Context} context
- * @param {{ system: string, user: string }} prompt
+ * @param {{ system: string, user: string, schema?: string }} prompt
  * @param {AbortSignal} signal
  * @param {Spent} spent filled with the tokens of the call, so they count even if it fails later
  * @returns {Promise<string>}
@@ -27,7 +27,9 @@ import { MemoryError, badInput, failureCode } from './errors.js';
 export async function askModel(context, prompt, signal, spent) {
   let reply;
   try {
-    reply = await context.model({ system: prompt.system, user: prompt.user, signal });
+    reply = await context.model({
+      system: prompt.system, user: prompt.user, schema: prompt.schema, signal,
+    });
   } catch {
     throw new MemoryError('model');
   }
@@ -111,7 +113,7 @@ async function learnOnce(context, user, input, signal, spent) {
   const first = await records.load(user);
   const seen = first?.state ?? null;
   const common = { message, people, rules: context.rulesFor(user) };
-  const prompt = await invoke('prepare', seen, { ...common, before });
+  const prompt = await invoke('prepare', seen, { ...common, before, schema: true });
   if (seen?.on === false) {
     return nothingLearned(prompt.asked);
   }

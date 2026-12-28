@@ -15,10 +15,10 @@ interface ChangeReply extends StateReply {
 
 /** What each operation of the core gives, by its `do`. */
 export interface CoreReplies {
-  prepare: { system: string; user: string; asked: Asked | null };
+  prepare: { system: string; user: string; schema?: string; asked: Asked | null };
   apply: ChangeReply & { refused: Refusal[]; asked: Asked | null };
   recall: { block: string; used: UsedNote[]; total: number; stale: boolean };
-  sort: { system: string; user: string };
+  sort: { system: string; user: string; schema?: string };
   add: ChangeReply;
   import: StateReply & { results: ImportResult[] };
   edit: ChangeReply;
