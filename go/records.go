@@ -69,7 +69,8 @@ func (m *Memory) load(ctx context.Context, user string) (*record, error) {
 
 // save writes the record over the revision rev, zero for a new one. It gives false when someone else
 // wrote first. Nothing is saved for a caller that has stopped waiting: guard looks at the context
-// right before the save, which keeps work that was left behind from writing.
+// right before the save, which keeps work that was left behind from beginning one. A save that had
+// begun is the store's to stop.
 func (m *Memory) save(ctx context.Context, user string, write *stateReply, rev int64) (bool, error) {
 	return guard(ctx, CodeStore, func() (bool, error) {
 		return m.store.Save(ctx, user, string(write.State), rev, write.purgeTime())

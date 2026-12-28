@@ -85,6 +85,9 @@ func (w *work) find(ctx context.Context) (*record, error) {
 	if err != nil {
 		return nil, err
 	}
+	if w.forgotten() {
+		return nil, w.end()
+	}
 	if current == nil {
 		if w.epoch != 0 {
 			return nil, w.end()
@@ -112,37 +115,39 @@ func (w *work) find(ctx context.Context) (*record, error) {
 // without a revision, so a Forget that comes before it cannot be followed by a note.
 func (w *work) create(ctx context.Context) (json.RawMessage, error) {
 	m := w.memory
-	for range attempts {
-		var empty pruneReply
-		if err := m.invoke(ctx, "prune", nil, nil, &empty); err != nil {
-			return nil, err
-		}
-		// Only has to differ from the others; it is no secret.
-		epoch := firstLife + rand.Int64N(lastLife-firstLife)
-		parts := members(empty.State)
-		parts["epoch"] = json.RawMessage(strconv.FormatInt(epoch, 10))
-		state, err := json.Marshal(parts)
-		if err != nil {
-			return nil, &Error{Code: CodeCore, Err: err}
-		}
-		if w.forgotten() {
-			return nil, w.end()
-		}
-		saved, err := m.save(ctx, w.user, &stateReply{State: state}, 0)
-		if err != nil {
-			return nil, err
-		}
-		if saved {
-			w.epoch = epoch
-			return state, nil
-		}
-		// Someone else has begun it: go on with theirs.
-		current, err := w.find(ctx)
-		if err != nil || current != nil {
-			return current.data(), err
-		}
+	var empty pruneReply
+	if err := m.invoke(ctx, "prune", nil, nil, &empty); err != nil {
+		return nil, err
 	}
-	return nil, &Error{Code: CodeConflict}
+	// Only has to differ from the others; it is no secret.
+	epoch := firstLife + rand.Int64N(lastLife-firstLife)
+	parts := members(empty.State)
+	parts["epoch"] = json.RawMessage(strconv.FormatInt(epoch, 10))
+	state, err := json.Marshal(parts)
+	if err != nil {
+		return nil, &Error{Code: CodeCore, Err: err}
+	}
+	if w.forgotten() {
+		return nil, w.end()
+	}
+	saved, err := m.save(ctx, w.user, &stateReply{State: state}, 0)
+	if err != nil {
+		return nil, err
+	}
+	if saved {
+		w.epoch = epoch
+		return state, nil
+	}
+	// Someone else has begun it: go on with theirs. When it is gone again, the person was forgotten
+	// meanwhile, or the store refuses what it should take. Beginning another could bring a note back.
+	current, err := w.find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil {
+		return nil, &Error{Code: CodeConflict}
+	}
+	return current.state, nil
 }
 
 // begins tells update what to do for a person without a record.

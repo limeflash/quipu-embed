@@ -269,7 +269,7 @@ test('a core too old for the call says so, and nothing is changed', built, async
   await user.notes.add('Держит кота');
   const before = await store.load('reader');
   await assert.rejects(user.notes.import(notes('Читает стихи')), {
-    code: 'unsupported', message: /too old for this call; nothing was changed/,
+    code: 'unsupported', message: /too old for this call; no note was changed/,
   });
   assert.deepEqual(await store.load('reader'), before);
   assert.deepEqual([store.saves, (await counters(store)).edited], [2, 1]);

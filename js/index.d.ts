@@ -10,7 +10,7 @@ export type UndoRefusalCode = 'changed' | 'gone' | 'full';
  * Why an operation failed. `input` is a wrong argument. `state`: the stored record is damaged.
  * `newer`: it was written by a newer core; leave it as it is and take a core that fits.
  * `contract`: this wrapper does not work with this core. `unsupported`: the core is too old for
- * this call; nothing was changed.
+ * this call; no note was changed.
  */
 export type ErrorCode =
   | 'state' | 'newer' | 'contract' | 'answer' | 'timeout' | 'aborted' | 'conflict' | 'store' | 'model'

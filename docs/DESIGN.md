@@ -387,6 +387,7 @@ Two rules, and both live in the store, so they hold between processes:
 1. **A note is only ever saved over a revision.** A save with `rev: null` writes nothing but an empty record. A call
    that may write and finds no record begins one: it saves `{"v":1,"on":true,"epoch":<random>,"next":1,…}` with no
    notes, and goes on from there. When that save says false, somebody else has begun the record, and the call takes theirs.
+   When theirs is gone again by then, the call ends with `conflict` and begins no other.
 2. **A record knows which life it belongs to.** Its `epoch` begins at a random whole number from 2^32 to 2^52, and
    `clear`, `drop` and `switch` add one to it as before. A call keeps the `epoch` it began with. A later read, of the
    answer or of a retry, belongs to the same life when its `epoch` is the same or up to 2^20 higher. No record, or
@@ -406,6 +407,7 @@ no source of random numbers. `now` instead of a random number would be worse: tw
 **Inside one `Memory` there is also a count.** `forget` adds one to the count of the person before it asks the store to
 erase. A call that finds another count than the one it began with saves no note and no counters. This needs no lock: a call looks at the count after its empty record is
 saved and before each save of notes, so either it sees the new count, or its record was there before `forget` erased it.
+The call takes the count first of all, before it asks the app for its rules.
 The program keeps the id and a number for each person forgotten since it started, as the native API does.
 When the store then fails to erase, `forget` is an error and the calls that ran have stopped all the same: the person asked for that.
 
@@ -421,6 +423,8 @@ When the store then fails to erase, `forget` is an error and the calls that ran 
 | `recall`, lists, `export`, `enabled`, `stats`, `asks` | write nothing | give what they had read |
 | cleaning after `recall`, `purge` | writes nothing | writes nothing: it makes only smaller what it has just read |
 
+- **Forgotten in another process before the call has read anything**: for it the call begins after the `forget`. An edit then
+  finds no note (`id`), an undo no change (`gone`).
 - **`stale` is a new error** of the edits by hand: the note was not written, because everything was erased after the call
   began. Until now it was only a refusal.
 - **`clear`, `drop` and `switch` beside a `learn`** win as before, by `epoch`.
@@ -448,17 +452,21 @@ When the store then fails to erase, `forget` is an error and the calls that ran 
   its save of the empty record. The erasing of nothing leaves no trace that another process could see, so for it the call begins
   when its empty record is saved. Inside one `Memory` the count covers this. Only a trace that `forget` leaves could close it: see below.
 - **Counters have no revision.** A call that finds out that the person was forgotten counts nothing. One that had finished, or a
-  `recall`, can still add its numbers after a `forget`, from another process or in the instant between the look at the count and
-  the write. That is a row with numbers and the id of the person, never text; the next `forget` removes it.
+  `recall`, or a `learn` whose model failed or ran out of time and which did not read the record again, can still add its numbers after a
+  `forget` in another process; inside one `Memory` only in the instant between the look at the count and the write. That is a row with numbers and the id of the person, never text; the next `forget` removes it.
 - **An empty record** can be left after a `forget` in the same way: a random number, no notes.
-- **A save that ignores its limit of time** is no exception: it carries a revision that is gone.
+- **A save that ignores its limit of time** writes no note after a `forget`: it carries a revision that is gone. The save of an
+  empty record carries none, so that record may come late; the call has ended by then and adds nothing to it.
 - **Wrappers from before 0.4.0 beside new ones.** The old one can still bring a note back when it found no record. When it
-  had read a record begun by a new one, the core refuses its answer after a `forget`. The new one does not recognise a record
+  had read a record begun by a new one, the core refuses the answer of a `learn` after a `forget`, but its `add` and `import` still
+  write into the empty place. The new one does not recognise a record
   that an old one made again when it knew one that an old one began: both begin at 1. So the promise holds when every process has
   the new wrapper, for older records too: a small `epoch` is never in the life of a new one.
 - **The native API begins records at 1** and guards them within its process only. Beside it over one store the promise does not hold.
 - **A store that uses a revision twice** breaks this, and could already write an old record over a new one. The rule was written
   down for Go and Rust only; now it is for JavaScript too.
+- **A store that reads from a copy which lags behind** may show an earlier `epoch`. The call then takes the person for
+  forgotten and writes nothing. Reads must see the latest save.
 - **Chance**: another life is taken for the same one when the new number falls into the 2^20 after the old: once in four thousand million times that a `forget` and a new record meet a running call.
 - Copies that the store keeps, backups and logs, are the business of the app. An app that repeats a call after a `forget` begins new work.
 
@@ -474,8 +482,8 @@ When the store then fails to erase, `forget` is an error and the calls that ran 
 
 ### Tests
 
-Each sequence runs in both wrappers with one `Memory` and with two over one store, and each must fail when the two rules are
-taken out: `forget` while the model thinks, and right before a save, for `learn`, `add` and `import`, with a record, without one, and
+Each sequence runs in both wrappers with one `Memory` and with two over one store, and against the wrappers of 0.3.1 they fail. With two, those with a new record also fail when only the random number is taken
+out: `forget` while the model thinks, and right before a save, for `learn`, `add` and `import`, with a record, without one, and
 with a new record begun by another call; `clear`, `drop` and `switch` beside an `add`; `undo` and edits; counters after `forget`; two
 first messages at once, which must both be kept. For two of them, "no record" and `forget` before the very first save, the
 test states the gap described above.

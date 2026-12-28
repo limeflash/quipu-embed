@@ -156,6 +156,57 @@ test('forget before the very first save: closed in one memory, open between two'
   }
 });
 
+test('a record that came and went before the first save is not begun again', options, async () => {
+  for (const [name, work] of Object.entries(works)) {
+    const store = memoryStore();
+    const other = fixture({ core: undefined, wasm, store }).user;
+    let once = true;
+    const watched = {
+      ...store,
+      async save(...record) {
+        if (!once) {
+          return store.save(...record);
+        }
+        once = false;
+        await other.notes.add('С другого устройства');
+        const done = await store.save(...record);
+        await other.forget();
+        return done;
+      },
+    };
+    const model = async () => ({ text: LEARNED });
+    const { user } = fixture({ core: undefined, wasm, store: watched, model });
+    if (name === 'learn') {
+      assert.equal((await work(user)).error, 'conflict');
+    } else {
+      await assert.rejects(work(user), { code: 'conflict' });
+    }
+    assert.equal(await store.load('reader'), null, name);
+  }
+});
+
+test('forget before the first read ends every call that writes', options, async () => {
+  const store = memoryStore();
+  let during = null;
+  const slow = {
+    ...store,
+    async load(name) {
+      const run = during;
+      during = null;
+      await run?.();
+      return store.load(name);
+    },
+  };
+  const model = async () => ({ text: LEARNED });
+  const { user } = fixture({ core: undefined, wasm, store: slow, model });
+  for (const [name, work] of Object.entries({ ...works, ...changes })) {
+    await user.setEnabled(true);
+    during = () => user.forget();
+    await endsWithNothing(name, work(user));
+    assert.equal(await store.load('reader'), null, name);
+  }
+});
+
 test('a record begun by the core or an earlier wrapper is known from one made after forget', options, async () => {
   const old = '{"v":1,"on":true,"epoch":1,"next":1,"nextChange":1,"notes":[],"log":[],"forgotten":[]}';
   for (const [name, work] of Object.entries(works)) {

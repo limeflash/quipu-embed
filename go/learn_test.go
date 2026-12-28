@@ -218,7 +218,7 @@ func TestThreeRefusedSavesAreAConflictAndTheModelIsAskedOnce(t *testing.T) {
 	f := newFixture(t, withStore(store), withScript(answer(adds("Reads poetry", "I read poetry"))))
 	// Without a record there is nothing to go on with, and the model is not paid for.
 	wantCode(t, learn(f.user, "I read poetry").Err, quipuembed.CodeConflict)
-	if saves != 3 || len(f.model.Requests()) != 0 {
+	if saves != 1 || len(f.model.Requests()) != 0 {
 		t.Fatalf("%d saves, %d requests", saves, len(f.model.Requests()))
 	}
 	check(t, newFixture(t, withStore(store.Store)).user.SetEnabled(bg, true, quipuembed.EnabledOptions{}))

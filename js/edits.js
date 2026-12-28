@@ -99,7 +99,16 @@ export function createEdits(context, user) {
    * @param {boolean} [begins]
    */
   async function change(operation, args, begins) {
-    const work = records.start(user);
+    return changeIn(records.start(user), operation, args, begins);
+  }
+
+  /**
+   * @param {Work} work
+   * @param {'edit' | 'remove' | 'drop'} operation
+   * @param {Record<string, unknown>} args
+   * @param {boolean} [begins]
+   */
+  async function changeIn(work, operation, args, begins) {
     const changes = await apply(work, operation, args, begins);
     await count(work, changeCounts(changes));
     return { changes };
@@ -117,7 +126,7 @@ export function createEdits(context, user) {
     } catch (error) {
       const refused = error instanceof MemoryError && error.code === 'input';
       if (refused && !await invoke.canImport()) {
-        const detail = 'the core is too old for this call; nothing was changed';
+        const detail = 'the core is too old for this call; no note was changed';
         throw new MemoryError('unsupported', detail);
       }
       throw error;
@@ -194,9 +203,10 @@ export function createEdits(context, user) {
       if (list.length === 0) {
         return { results: [] };
       }
+      const work = records.start(user);
       const args = { notes: list.map(asSent), rules: context.rulesFor(user), people };
       // Nothing is counted: an import is the doing of neither the model nor the person.
-      const results = await records.update(records.start(user), async record => {
+      const results = await records.update(work, async record => {
         const reply = await invokeImport(record?.state ?? null, args);
         const taken = reply.results.some(result => result.reason === null);
         return { value: reply.results, write: taken ? reply : undefined };
@@ -209,7 +219,8 @@ export function createEdits(context, user) {
       if (typeof text !== 'string' || (group !== undefined && typeof group !== 'string')) {
         throw badInput('text and group must be strings');
       }
-      return change('edit', { id, text, group, rules: context.rulesFor(user) });
+      const work = records.start(user);
+      return changeIn(work, 'edit', { id, text, group, rules: context.rulesFor(user) });
     },
 
     async remove(id) {

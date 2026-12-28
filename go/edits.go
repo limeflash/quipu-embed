@@ -28,9 +28,8 @@ func (w *work) apply(
 
 // byHand does the same and counts it.
 func (m *Memory) byHand(
-	ctx context.Context, user string, begin begins, operation string, args map[string]any,
+	ctx context.Context, w *work, begin begins, operation string, args map[string]any,
 ) ([]Change, error) {
-	w := m.start(user)
 	changes, err := w.apply(ctx, begin, operation, args)
 	if err == nil {
 		m.countAfter(ctx, w, changeCounts(changes))
@@ -81,15 +80,15 @@ func (n Notes) Add(ctx context.Context, text string, options AddOptions) ([]Chan
 	// Written before a Clear, the note must not come after it. Without the model there is no time
 	// in which one could come between.
 	w.exact = !options.NoModel
+	rules, err := m.rulesFor(ctx, n.user)
+	if err != nil {
+		return nil, err
+	}
 	current, err := w.find(ctx)
 	if err != nil {
 		return nil, err
 	}
 	state := current.data()
-	rules, err := m.rulesFor(ctx, n.user)
-	if err != nil {
-		return nil, err
-	}
 	people := nonNil(options.People)
 	plain := map[string]any{
 		"text": text, "rules": rules, "people": people, "group": "", "person": "",
@@ -100,11 +99,7 @@ func (n Notes) Add(ctx context.Context, text string, options AddOptions) ([]Chan
 		return nil, err
 	}
 	if options.NoModel {
-		changes, err := w.apply(ctx, withRecord, "add", plain)
-		if err == nil {
-			m.countAfter(ctx, w, changeCounts(changes))
-		}
-		return changes, err
+		return m.byHand(ctx, w, withRecord, "add", plain)
 	}
 	if current == nil {
 		if state, err = w.create(ctx); err != nil {
@@ -140,6 +135,8 @@ func (n Notes) Add(ctx context.Context, text string, options AddOptions) ([]Chan
 
 // Edit corrects the text of a note. An empty group keeps the group it has.
 func (n Notes) Edit(ctx context.Context, id int64, text, group string) ([]Change, error) {
+	// Before the rules: the app may take its time over them.
+	w := n.memory.start(n.user)
 	rules, err := n.memory.rulesFor(ctx, n.user)
 	if err != nil {
 		return nil, err
@@ -148,12 +145,13 @@ func (n Notes) Edit(ctx context.Context, id int64, text, group string) ([]Change
 	if group != "" {
 		args["group"] = group
 	}
-	return n.memory.byHand(ctx, n.user, asItIs, "edit", args)
+	return n.memory.byHand(ctx, w, asItIs, "edit", args)
 }
 
 // Remove removes a note; the message it came from cannot bring it back.
 func (n Notes) Remove(ctx context.Context, id int64) ([]Change, error) {
-	return n.memory.byHand(ctx, n.user, asItIs, "remove", map[string]any{"id": id})
+	m := n.memory
+	return m.byHand(ctx, m.start(n.user), asItIs, "remove", map[string]any{"id": id})
 }
 
 // Clear removes every note.
@@ -207,7 +205,8 @@ func (u *UserMemory) Drop(ctx context.Context, conversations []string) ([]Change
 		return []Change{}, nil
 	}
 	// Saved even when no note goes: it stops a Learn from one of these conversations.
-	return u.memory.byHand(ctx, u.id, withRecord, "drop", map[string]any{"from": conversations})
+	m := u.memory
+	return m.byHand(ctx, m.start(u.id), withRecord, "drop", map[string]any{"from": conversations})
 }
 
 // Enabled tells whether memory is switched on.

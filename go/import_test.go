@@ -330,7 +330,7 @@ func TestImportWithACoreTooOldForItSaysSoAndChangesNothing(t *testing.T) {
 		t.Helper()
 		got, err := f.user.Notes.Import(bg, named("Читает стихи"), quipuembed.ImportOptions{})
 		wantCode(t, err, quipuembed.CodeUnsupported)
-		if got != nil || !strings.Contains(err.Error(), "nothing was changed") {
+		if got != nil || !strings.Contains(err.Error(), "no note was changed") {
 			t.Fatalf("results %v, error %v", got, err)
 		}
 	}

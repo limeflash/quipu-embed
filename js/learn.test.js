@@ -137,7 +137,7 @@ test('three refused saves are a conflict and the model is asked once', async () 
   // Without a record there is nothing to go on with, and the model is not paid for.
   const unsaved = fixture({ store: { ...store, save: refuse } });
   assert.equal((await unsaved.user.learn({ message: 'I read poetry' })).error, 'conflict');
-  assert.deepEqual([saves, unsaved.model.requests.length], [3, 0]);
+  assert.deepEqual([saves, unsaved.model.requests.length], [1, 0]);
 
   await user.setEnabled(true);
   store.save = refuse;

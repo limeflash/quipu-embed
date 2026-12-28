@@ -338,22 +338,149 @@ func TestTwoFirstMessagesAtOnceAreBothKept(t *testing.T) {
 	}
 }
 
-// For the race detector: whatever the order, nothing learned before a Forget is there after it.
-func TestForgetBesideManyLearns(t *testing.T) {
-	s := newScene(t, 1)
-	for range 10 {
-		var waiting sync.WaitGroup
-		for range 4 {
-			waiting.Go(func() {
-				s.here.Learn(bg, quipuembed.LearnInput{Message: "Я люблю вестерны"})
-			})
-		}
-		waiting.Go(func() { _ = s.here.Forget(bg) })
-		waiting.Wait()
-		check(t, s.here.Forget(bg))
-		if savedData(t, s.store, "reader") != "" {
-			t.Fatal("a record came back")
-		}
+// Every Learn has asked the model when everything is forgotten.
+func TestForgetEndsManyLearnsAtOnce(t *testing.T) {
+	const many = 4
+	asked, release := make(chan struct{}, many), make(chan struct{})
+	f := newFixture(t, withModel(
+		func(context.Context, quipuembed.ModelRequest) (quipuembed.ModelReply, error) {
+			asked <- struct{}{}
+			<-release
+			return quipuembed.ModelReply{Text: answer(adds("Любит вестерны", "люблю вестерны"))}, nil
+		}))
+	var waiting sync.WaitGroup
+	for range many {
+		waiting.Go(func() { learn(f.user, "Я люблю вестерны") })
+	}
+	for range many {
+		<-asked
+	}
+	// Beside the forget, for the race detector.
+	waiting.Go(func() { close(release) })
+	check(t, f.user.Forget(bg))
+	waiting.Wait()
+	if left := savedData(t, f.store, "reader"); left != "" {
+		t.Fatalf("left: %s", left)
+	}
+}
+
+func TestForgetWhileTheAppFindsTheRules(t *testing.T) {
+	calls := jobs(t)
+	calls = append(calls, job{"edit", func(_ *testing.T, user *quipuembed.UserMemory) error {
+		return edits()["edit"](user)
+	}})
+	for _, work := range calls {
+		t.Run(work.name, func(t *testing.T) {
+			var during func()
+			f := newFixture(t, withScript(answer(adds("Любит вестерны", "люблю вестерны"))),
+				func(c *config) {
+					c.RulesFor = func(string) quipuembed.Rules {
+						if run := during; run != nil {
+							during = nil
+							run()
+						}
+						return quipuembed.Rules{}
+					}
+				})
+			during = func() {
+				check(t, f.user.Forget(bg))
+				addByHand(t, f.user, "Новая заметка")
+			}
+			wantCode(t, work.run(t, f.user), quipuembed.CodeStale)
+			if got := texts(t, f.user); !slices.Equal(got, []string{"Новая заметка"}) {
+				t.Fatalf("notes %q", got)
+			}
+		})
+	}
+}
+
+func TestARecordThatCameAndWentIsNotBegunAgain(t *testing.T) {
+	for _, work := range jobs(t) {
+		t.Run(work.name, func(t *testing.T) {
+			store := hooked()
+			other := newFixture(t, withStore(store.Store)).user
+			store.save = func(
+				ctx context.Context, user, data string, rev int64, purgeAt time.Time,
+			) (bool, error) {
+				store.save = nil
+				addByHand(t, other, "С другого устройства")
+				saved, err := store.Store.Save(ctx, user, data, rev, purgeAt)
+				check(t, other.Forget(bg))
+				return saved, err
+			}
+			user := newFixture(t, withStore(store)).user
+			if work.name == "learn" {
+				wantCode(t, learn(user, "Я люблю вестерны").Err, quipuembed.CodeConflict)
+			} else {
+				wantCode(t, work.run(t, user), quipuembed.CodeConflict)
+			}
+			if savedData(t, store, "reader") != "" {
+				t.Fatal("begun again")
+			}
+		})
+	}
+}
+
+func TestForgetBeforeTheFirstReadEndsEveryCallThatWrites(t *testing.T) {
+	calls := map[string]func(*quipuembed.UserMemory) error{}
+	maps.Copy(calls, edits())
+	for _, work := range jobs(t) {
+		calls[work.name] = func(user *quipuembed.UserMemory) error { return work.run(t, user) }
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			store := hooked()
+			user := newFixture(t, withStore(store)).user
+			check(t, user.SetEnabled(bg, true, quipuembed.EnabledOptions{}))
+			store.load = func(ctx context.Context, id string) (*quipuembed.Record, error) {
+				store.load = nil
+				check(t, user.Forget(bg))
+				return store.Store.Load(ctx, id)
+			}
+			wantCode(t, call(user), quipuembed.CodeStale)
+			if savedData(t, store, "reader") != "" {
+				t.Fatal("a record came back")
+			}
+		})
+	}
+}
+
+// The store ignores its context: the empty record comes after the Forget, but no note does.
+func TestAFirstSaveThatIsLateBringsNoNote(t *testing.T) {
+	store := hooked()
+	release, done := make(chan struct{}), make(chan struct{})
+	store.save = func(
+		ctx context.Context, user, data string, rev int64, purgeAt time.Time,
+	) (bool, error) {
+		defer close(done) // a second save would panic
+		<-release
+		return store.Store.Save(ctx, user, data, rev, purgeAt)
+	}
+	f := newFixture(t, withStore(store), withLimits(shortLearn))
+	wantCode(t, learn(f.user, "Я люблю вестерны").Err, quipuembed.CodeTimeout)
+	check(t, f.user.Forget(bg))
+	close(release)
+	<-done
+	time.Sleep(settle)
+	wantNoNotes(t, store.Store, "reader")
+	if len(f.model.Requests()) != 0 {
+		t.Fatal("the model was asked")
+	}
+}
+
+func TestCountersThatWaitInBackgroundAreNotWrittenAfterForget(t *testing.T) {
+	var jobs []func()
+	f := newFixture(t, func(c *config) {
+		c.Background = func(job func()) { jobs = append(jobs, job) }
+	})
+	f.user.Recall(bg, "Привет")
+	addByHand(t, f.user, "Держит кота")
+	check(t, f.user.Forget(bg))
+	for _, job := range jobs {
+		job()
+	}
+	if got := counters(t, f.store, "reader"); len(jobs) != 2 || len(got) != 0 {
+		t.Fatalf("%d jobs, counters %v", len(jobs), got)
 	}
 }
 

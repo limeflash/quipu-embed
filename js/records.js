@@ -113,6 +113,9 @@ export function createRecords(store, invoke) {
    */
   async function find(work) {
     const record = await load(work.user);
+    if (work.forgotten()) {
+      end(work);
+    }
     if (!record) {
       return work.epoch === null ? null : end(work);
     }
@@ -139,26 +142,25 @@ export function createRecords(store, invoke) {
    * @type {Records['create']}
    */
   async function create(work, signal) {
-    for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-      const { state } = await invoke('prune', null);
-      state.epoch = newLife();
-      if (signal?.aborted) {
-        throw new MemoryError('aborted');
-      }
-      if (work.forgotten()) {
-        end(work);
-      }
-      if (await save(work.user, { state, purgeAt: null }, null)) {
-        work.epoch = state.epoch;
-        return state;
-      }
-      // Someone else has begun it: go on with theirs.
-      const record = await find(work);
-      if (record) {
-        return record.state;
-      }
+    const { state } = await invoke('prune', null);
+    state.epoch = newLife();
+    if (signal?.aborted) {
+      throw new MemoryError('aborted');
     }
-    throw new MemoryError('conflict');
+    if (work.forgotten()) {
+      end(work);
+    }
+    if (await save(work.user, { state, purgeAt: null }, null)) {
+      work.epoch = state.epoch;
+      return state;
+    }
+    // Someone else has begun it: go on with theirs. When it is gone again, the person was forgotten
+    // meanwhile, or the store refuses what it should take. Beginning another could bring a note back.
+    const record = await find(work);
+    if (!record) {
+      throw new MemoryError('conflict');
+    }
+    return record.state;
   }
 
   /**
