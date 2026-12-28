@@ -509,7 +509,8 @@ after `prepare_add`, both are the error `stale`: the note was written before tha
 - `id` is any integer, not a list of the notes shown: a model that must choose from a list would name a wrong note that
   exists, and the check would let it pass.
 - It uses only `type`, `properties`, `required`, `additionalProperties`, `items`, `anyOf` and `enum`, which llama.cpp
-  turns into a grammar. A test runs it through llama-server before the release.
+  turns into a grammar. llama-server took it: 2640 replies of three small models, each of them whole and of the right form
+  (Local models, below).
 - **Give the model a limit of tokens for the reply** (`max_tokens`, 1000 for example). Held by a grammar, a small model can go on
   adding to a list until its context is full. A reply that was cut in the middle is not whole JSON: the error is
   `answer`, as in Go, and nothing is saved.
@@ -625,13 +626,59 @@ A panic in the app's store passes through to the caller. The lock around a save 
   one wrote, and gives them its own, and compares the texts. The wrappers for JavaScript and Go save the text of the core as it
   is, so this covers their records too.
 
-### Still to be measured
+### Local models
 
-Before the release, and written here:
+Three small models, Q4_K_M files, through llama-server (build b13735, four requests at once, temperature 0.3, no thinking, 1000
+tokens for a reply), with the schema and without. The talks are those of What the model is asked: 20 made-up people, 240
+messages in Russian, and the same talks translated into English. One try for each message. Of the messages 170 carry a lasting fact and 70 carry
+none.
 
-- `learn` with Gemma 4 E2B, Gemma 4 E4B and Qwen3.5 4B, in Russian and in English, with the schema and without: replies
-  that could be read, facts kept, needless notes, changes that were right;
-- `limits.block` for a model with a small context: 6000 characters are the default, chosen for large models.
+- **Read**: replies the core could use, of 240.
+- **Noted**: messages with a lasting fact after which the notes changed, of 170. **Needless**: the same for messages without one, of 70.
+- **Right**: changed habits the memory had right at the end, of 54. **Old**: the old habit still stood there, alone or beside the new one.
+  The rest were in no note.
+- **Kept**: habits that a single exception must not change, of 15.
+
+| Model | Language | Schema | Read | Noted | Needless | Right | Old | Kept |
+|---|---|---|---|---|---|---|---|---|
+| Gemma 4 E2B | Russian | no | 222 | 58 | 22 | 17 | 15 | 3 |
+| | | yes | 240 | 133 | 48 | 13 | 36 | 4 |
+| | English | no | 232 | 65 | 27 | 9 | 22 | 4 |
+| | | yes | 240 | 131 | 47 | 14 | 35 | 9 |
+| Gemma 4 E4B | Russian | no | 238 | 89 | 21 | 34 | 12 | 7 |
+| | | yes | 240 | 145 | 41 | 37 | 14 | 8 |
+| | English | no | 240 | 83 | 23 | 40 | 4 | 5 |
+| | | yes | 240 | 138 | 41 | 35 | 13 | 9 |
+| Qwen3.5 4B | Russian | no | 238 | 101 | 26 | 28 | 12 | 9 |
+| | | yes | 240 | 100 | 28 | 24 | 9 | 7 |
+| | English | no | 240 | 121 | 26 | 25 | 14 | 8 |
+| | | yes | 240 | 120 | 26 | 28 | 12 | 10 |
+
+- **Gemma 4 E4B is the one to take of these three.** A large model in the cloud had 43 to 46 right on the same Russian talks.
+- **Gemma 4 E2B is too weak for changed habits**: with the schema about two thirds of the old ones stayed.
+- **The schema makes every reply readable.** With it both Gemma models note about twice as much, facts and needless things alike.
+  It does not clearly give more right changes, and it makes no clear difference for Qwen.
+- A reply took 1 to 2 seconds on a desktop graphics card with 16 GB, with four at once.
+
+**`limits.block`.** Gemma 4 E4B, Russian, with the schema; every person began with 200 notes about other things, 9249
+characters together, so that the limit decided what the model saw:
+
+| `block` | Longest request, tokens | Noted | Needless | Right | Old | Kept |
+|---|---|---|---|---|---|---|
+| no other notes | 771 | 145 | 41 | 37 | 14 | 8 |
+| 500 | 802 | 145 | 41 | 36 | 16 | 10 |
+| 1500 | 1142 | 153 | 39 | 31 | 18 | 9 |
+| 3000 | 1627 | 148 | 41 | not judged | | |
+| 6000 | 2677 | 146 | 33 | 24 | 25 | 7 |
+
+**For a small local model set `limits.block` to 1500.** More notes in the request did not help it: with 6000 it replaced fewer old
+notes. 500 did no worse in this test, but the other notes had nothing to do with the talks, which makes the right ones easy to
+choose, and the same limit cuts what `recall` gives the assistant. That side was not measured. Beside the request there must
+be room for the reply; a long message or previous reply makes the request longer than here. The default stays 6000.
+
+What this does not show: each row is one run, so differences of a few mean nothing; the people are made up; English is a
+translation, and the judges were checked on Russian only; other sizes of these models, other quantizations and other
+languages were not tried. It took 2248 calls of models in the cloud, for translating and judging.
 
 ## Versions
 
