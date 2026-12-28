@@ -22,7 +22,7 @@ for panic in unwind abort; do
     for file in "$built"/consumer "$built"/consumer.exe "$built"/consumer.pdb; do
       if [ -f "$file" ]; then files+=("$file"); fi
     done
-    grep -aq quipu_embed "${files[@]}" || { echo "no names to look at"; exit 1; }
+    grep -aq consumer_has_names "${files[@]}" || { echo "no names to look at"; exit 1; }
     if grep -aoE 'qe_(alloc|call|out)' "${files[@]}"; then
       echo "a C function of the .wasm is in the program"; exit 1
     fi

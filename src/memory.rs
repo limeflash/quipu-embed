@@ -37,7 +37,7 @@ pub use store::{CounterRow, CountsQuery, Record, Store, StoreError};
 pub use types::*;
 
 use counters::Counted;
-use records::{Args, length, state_of, switched_on};
+use records::{Args, Loaded, length, state_of, switched_on};
 
 /// An answer of the model that comes later than this, in milliseconds, is not used. What the person
 /// removed meanwhile is remembered for a while only: docs/DESIGN.md, "Learn in two steps".
@@ -52,7 +52,7 @@ pub struct Memory {
 }
 
 struct Inner {
-    store: Box<dyn Store>,
+    store: Arc<dyn Store>,
     /// The rules and the limits as the core takes them.
     rules: Value,
     limits: Value,
@@ -61,7 +61,7 @@ struct Inner {
     background: Option<Background>,
     /// Held while the store saves or counts, for reading, and while it erases, for writing. A store
     /// that panics leaves it usable.
-    erased: RwLock<HashMap<String, Erased>>,
+    erased: Arc<RwLock<HashMap<String, Erased>>>,
 }
 
 /// How often everything about a person was erased while this program ran. An answer of the model to
@@ -70,6 +70,14 @@ struct Inner {
 struct Erased {
     forgets: u64,
     clears: u64,
+}
+
+/// How things stood when a change in two steps began.
+#[derive(Clone, Copy)]
+struct Begun {
+    erased: Erased,
+    /// There was a record.
+    known: bool,
 }
 
 impl fmt::Debug for Memory {
@@ -83,13 +91,30 @@ impl Memory {
     pub fn new(store: impl Store + 'static, options: Options) -> Memory {
         Memory {
             inner: Arc::new(Inner {
-                store: Box::new(store),
+                store: Arc::new(store),
                 rules: options.rules.write(),
                 limits: options.limits.write(),
                 now: options.now,
                 utc_offset: options.utc_offset,
                 background: options.background,
-                erased: RwLock::default(),
+                erased: Arc::default(),
+            }),
+        }
+    }
+
+    /// The same memory with other rules: for an app whose rules depend on the person or the place. Two
+    /// made by [`new`](Memory::new) over one store do not know what the other forgot; these do.
+    pub fn with_rules(&self, rules: &Rules) -> Memory {
+        let inner = &self.inner;
+        Memory {
+            inner: Arc::new(Inner {
+                store: Arc::clone(&inner.store),
+                rules: rules.write(),
+                limits: inner.limits.clone(),
+                now: inner.now.clone(),
+                utc_offset: inner.utc_offset.clone(),
+                background: inner.background.clone(),
+                erased: Arc::clone(&inner.erased),
             }),
         }
     }
@@ -312,33 +337,38 @@ impl UserMemory {
     /// of the [`Memory`], writes nothing after it. Another process does not know of it.
     pub fn forget(&self) -> Result<(), Error> {
         let mut all = self.memory.erasing();
-        all.entry(self.id.clone()).or_default().forgets += 1;
         self.memory
             .inner
             .store
             .forget(&self.id)
-            .map_err(Error::store)
+            .map_err(Error::store)?;
+        all.entry(self.id.clone()).or_default().forgets += 1;
+        Ok(())
     }
 
-    /// Applies one change to a fresh read, saves and counts it. With `since` it is a change that began
-    /// then, and nothing may have been erased after it.
+    /// Applies one change to a fresh read, saves and counts it. With `begun` it is a change that began
+    /// earlier, and nothing may have been erased after that.
     fn by_hand(
         &self,
         operation: &'static str,
         args: &Args,
         mut counted: Counted,
-        since: Option<Erased>,
+        begun: Option<Begun>,
     ) -> Result<Vec<Change>, Error> {
-        let erased = since.unwrap_or_else(|| self.memory.erased(&self.id));
+        let erased = begun.map_or_else(|| self.memory.erased(&self.id), |begun| begun.erased);
         let mut changes = Vec::new();
-        let step = |current| {
+        let step = |current: Option<Loaded>| {
+            // Another process may have forgotten the person.
+            if current.is_none() && begun.is_some_and(|begun| begun.known) {
+                return Err(Code::Stale.into());
+            }
             let state = state_of(current);
             let reply = self.memory.invoke(operation, state, args.clone())?;
             changes = reply.get("changes")?;
             reply.write().map(Some)
         };
-        match since {
-            Some(since) => self.memory.update_unless_erased(&self.id, since, step)?,
+        match begun {
+            Some(_) => self.memory.update_unless_erased(&self.id, erased, step)?,
             None => self.memory.update_since(&self.id, erased, step)?,
         }
         counted.changes(&changes);

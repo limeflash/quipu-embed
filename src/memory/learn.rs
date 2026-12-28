@@ -135,8 +135,14 @@ impl Learning {
     }
 
     /// Counts a call of the model that gave no reply: [`Code::Model`], [`Code::Timeout`] or
-    /// [`Code::Aborted`]. An app that does not care may drop the `Learning` instead.
+    /// [`Code::Aborted`]; any other is taken for [`Code::Model`]. An app that does not care may drop the
+    /// `Learning` instead.
     pub fn failed(self, code: Code, tokens: Tokens) -> LearnResult {
+        // The code becomes the name of a counter, and what a model said has no place there.
+        let code = match code {
+            Code::Timeout | Code::Aborted => code,
+            _ => Code::Model,
+        };
         self.user
             .learned(failure(code.into()), self.started, self.erased, tokens)
     }

@@ -10,6 +10,8 @@ const SECOND: &str = "check-store-2";
 const THIRD: &str = "check-store-3";
 const THREADS: usize = 8;
 const WRITES: usize = 10;
+/// How often a thread tries again when the database is busy.
+const BUSY: usize = 20;
 /// More than all the threads can need: somebody succeeds in every round.
 const ATTEMPTS: usize = 10 * THREADS * WRITES;
 
@@ -157,10 +159,18 @@ fn counts(
         to: to.to_owned(),
     };
     let mut rows = done("counts", store.counts(&query))?;
+    rows.sort_by(|a, b| (&a.user, &a.day).cmp(&(&b.user, &b.day)));
+    // A row for each counter is as good as one for each day.
+    rows.dedup_by(|next, row| {
+        let same = (&next.user, &next.day) == (&row.user, &row.day);
+        if same {
+            row.counters.append(&mut next.counters);
+        }
+        same
+    });
     for row in &mut rows {
         row.counters.sort_unstable();
     }
-    rows.sort_by(|a, b| (&a.user, &a.day).cmp(&(&b.user, &b.day)));
     Ok(rows)
 }
 
@@ -201,8 +211,12 @@ fn counters(store: &(impl Store + ?Sized)) -> Checked {
         "count does not add up, or counts gives the row of another day or person",
     )?;
     ensure(
-        counts(store, Some(FIRST), january, february)? == [first.clone(), later],
+        counts(store, Some(FIRST), january, february)? == [first.clone(), later.clone()],
         "counts must include the first and the last day",
+    )?;
+    ensure(
+        counts(store, Some(FIRST), february, february)? == [later],
+        "counts gives the row of a day before the first one",
     )?;
     ensure(
         counts(store, None, january, january)? == [first, second.clone()],
@@ -213,6 +227,17 @@ fn counters(store: &(impl Store + ?Sized)) -> Checked {
         counts(store, None, "0001-01-01", "9999-12-31")? == [second],
         "forget must remove the counters of the person, and only of that one",
     )
+}
+
+/// A database that many write to at once may say that it is busy, and an app then tries again.
+fn patient<T>(what: &str, mut act: impl FnMut() -> Result<T, StoreError>) -> Checked<T> {
+    let mut left = BUSY;
+    loop {
+        match act() {
+            Err(_) if left > 0 => left -= 1,
+            result => return done(what, result),
+        }
+    }
 }
 
 /// Many threads add to one record and one counter: nothing may be lost.
@@ -228,20 +253,18 @@ fn together(store: &(impl Store + ?Sized)) -> Checked {
                     "save refuses again and again when many threads save at once",
                 )?;
                 left -= 1;
-                let (data, rev) = load(store, FIRST)?.unzip();
+                let what = "load by many threads at once";
+                let record = patient(what, || store.load(FIRST))?;
+                let (data, rev) = record.map(|record| (record.data, record.rev)).unzip();
                 let data = format!("{} {thread}.{write}", data.unwrap_or_default());
-                if done(
-                    "save by many threads at once",
-                    store.save(FIRST, &data, rev, None),
-                )? {
+                let what = "save by many threads at once";
+                if patient(what, || store.save(FIRST, &data, rev, None))? {
                     break;
                 }
             }
             let one = [("answers".to_owned(), 1)];
-            done(
-                "count by many threads at once",
-                store.count(FIRST, "2026-03-01", &one),
-            )?;
+            let what = "count by many threads at once";
+            patient(what, || store.count(FIRST, "2026-03-01", &one))?;
         }
         Ok(())
     };

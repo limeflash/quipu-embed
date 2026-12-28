@@ -478,6 +478,48 @@ fn nothing_comes_back_after_forget() {
 }
 
 #[test]
+fn a_forget_that_failed_ends_nothing() {
+    let app = app();
+    let learning = begin(&app.me, "I love westerns");
+    let adding = app.me.notes().prepare_add("Loves tea", &[]).unwrap();
+    *app.store.down.lock().unwrap() = true;
+    assert_eq!(why(app.me.forget()), Code::Store);
+    assert_eq!(why(app.me.notes().clear()), Code::Store);
+    *app.store.down.lock().unwrap() = false;
+    assert_eq!(learning.apply(adds("I love westerns")).changes.len(), 1);
+    assert_eq!(adding.without_model().unwrap().len(), 1);
+}
+
+#[test]
+fn a_memory_with_other_rules_knows_what_was_forgotten() {
+    let app = app();
+    let rules = Rules {
+        remember: "Only what they eat".into(),
+        ..Rules::default()
+    };
+    let other = app.memory.with_rules(&rules).user("me").unwrap();
+    let learning = begin(&other, "I love westerns");
+    assert!(learning.request().system.contains("Only what they eat"));
+    let adding = other.notes().prepare_add("Loves tea", &[]).unwrap();
+    app.me.forget().unwrap();
+    assert!(learning.apply(adds("I love westerns")).changes.is_empty());
+    assert_eq!(why(adding.without_model()), Code::Stale);
+    assert_eq!(app.store.data(), None);
+}
+
+#[test]
+fn a_record_that_another_process_removed_stays_removed() {
+    let app = app();
+    app.me.notes().add("Old").unwrap();
+    let learning = begin(&app.me, "I love westerns");
+    let adding = app.me.notes().prepare_add("Loves tea", &[]).unwrap();
+    app.store.inner.forget("me").unwrap();
+    assert!(learning.apply(adds("I love westerns")).changes.is_empty());
+    assert_eq!(why(adding.without_model()), Code::Stale);
+    assert_eq!(app.store.data(), None);
+}
+
+#[test]
 fn counters_do_not_come_back_after_forget() {
     let jobs = Arc::new(Mutex::new(Vec::<Job>::new()));
     let queue = Arc::clone(&jobs);
@@ -877,8 +919,13 @@ fn the_statistics_of_a_person() {
         "group":"taste","person":"","quote":"Полюбил ужасы"}]}"#;
     let learned = begin(&app.me, "Полюбил ужасы").apply(replaces);
     assert_eq!(learned.changes[0].before.as_deref(), Some("Ужасы не люблю"));
-    let _ = begin(&app.me, "Чай").failed(Code::from("новый"), Tokens::default());
-    let later = [("somethingNew".to_owned(), 5)];
+    let failed =
+        begin(&app.me, "Чай").failed(Code::from("the words of a model"), Tokens::default());
+    assert_eq!(code(&failed), Some(&Code::Model));
+    let later = [
+        ("somethingNew".to_owned(), 5),
+        ("failed_новый".to_owned(), 1),
+    ];
     app.store.count("me", "2026-06-01", &later).unwrap();
 
     let period = |from: &str, to: &str, by| Period {
@@ -904,7 +951,7 @@ fn the_statistics_of_a_person() {
     assert_eq!(replaced, [1, 0]);
     assert_eq!((stats.totals.learns, stats.totals.added), (2, 0));
     assert_eq!((stats.previous.learns, stats.previous.added), (1, 1));
-    let failed = |n| BTreeMap::from([("новый".to_owned(), n)]);
+    let failed = |n| BTreeMap::from([("model".to_owned(), n), ("новый".to_owned(), n)]);
     assert_eq!(
         (stats.totals.failed, stats.previous.failed),
         (failed(1), failed(0))
@@ -1087,6 +1134,7 @@ enum Fault {
     DueBeforeItsTime,
     CountsReplace,
     CountsForgetTheEnd,
+    CountsBeforeTheStart,
     CountsIgnoreThePerson,
     ForgetKeepsCounters,
     ForgetKeepsTheRecord,
@@ -1189,6 +1237,9 @@ impl Store for Faulty {
         if self.fault == Fault::CountsIgnoreThePerson {
             query.user = None;
         }
+        if self.fault == Fault::CountsBeforeTheStart {
+            query.from = "0001-01-01".to_owned();
+        }
         let mut rows = self.inner.counts(&query)?;
         if self.fault == Fault::CountsForgetTheEnd && query.from != query.to {
             rows.retain(|row| row.day != query.to);
@@ -1234,6 +1285,7 @@ fn a_store_that_breaks_a_promise_is_found() {
         (DueBeforeItsTime, "before its time"),
         (CountsReplace, "does not add up"),
         (CountsForgetTheEnd, "the last day"),
+        (CountsBeforeTheStart, "before the first one"),
         (CountsIgnoreThePerson, "another day or person"),
         (ForgetKeepsCounters, "remove the counters"),
         (ForgetKeepsTheRecord, "did not remove the record"),

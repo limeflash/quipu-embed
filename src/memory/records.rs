@@ -194,8 +194,7 @@ impl Memory {
                 return Err(Code::Stale.into());
             }
             let saved = save();
-            // One that failed may have been written all the same.
-            if !matches!(saved, Ok(false)) {
+            if matches!(saved, Ok(true)) {
                 erased.clears += 1;
             }
             saved

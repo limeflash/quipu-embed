@@ -3,7 +3,7 @@
 use std::fmt;
 
 use super::{
-    Change, Code, Erased, Error, ImportNote, ImportResult, ModelReply, ModelRequest, Note, Person,
+    Begun, Change, Code, Error, ImportNote, ImportResult, ModelReply, ModelRequest, Note, Person,
     UserMemory,
     counters::Counted,
     learn::request,
@@ -28,7 +28,7 @@ pub struct Adding {
     args: Args,
     request: ModelRequest,
     started: u64,
-    erased: Erased,
+    begun: Begun,
 }
 
 impl fmt::Debug for Adding {
@@ -78,7 +78,12 @@ impl Notes {
         let erased = memory.erased(&self.user.id);
         let args = self.args(text, people);
         // A dry run: what it gives is not saved.
-        let state = state_of(memory.load(&self.user.id)?);
+        let record = memory.load(&self.user.id)?;
+        let begun = Begun {
+            erased,
+            known: record.is_some(),
+        };
+        let state = state_of(record);
         memory.invoke("add", state, args.clone())?;
         let mut sort = args.clone();
         sort.push(("schema", true.into()));
@@ -88,7 +93,7 @@ impl Notes {
             args,
             request: request(&reply)?,
             started,
-            erased,
+            begun,
         })
     }
 
@@ -194,6 +199,6 @@ impl Adding {
         if self.user.memory.too_late(self.started) {
             return Err(Code::Timeout.into());
         }
-        self.user.by_hand("add", args, counted, Some(self.erased))
+        self.user.by_hand("add", args, counted, Some(self.begun))
     }
 }

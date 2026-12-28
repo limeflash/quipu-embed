@@ -20,7 +20,12 @@ type Done = Result<(), StoreError>;
 
 const NOW: u64 = 1_767_000_000_000;
 
+/// A symbol that must be found: else scripts/consumer.sh looks where no names are.
+#[unsafe(no_mangle)]
+extern "C" fn consumer_has_names() {}
+
 fn main() -> Done {
+    std::hint::black_box(consumer_has_names as extern "C" fn())();
     match std::env::args().nth(1).as_deref() {
         None => check(),
         Some("records") => records(),

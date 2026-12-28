@@ -448,7 +448,7 @@ the record that was shown included.
 - **Dropped, it writes nothing**, neither a note nor a counter. This is how an app cancels. Once `apply` has begun it runs
   to its end; it is a matter of milliseconds, and what it did can be undone.
 - `learning.failed(code, tokens)` instead of `apply` counts a model that failed (`Code::Model`), ran out of time
-  (`Code::Timeout`) or was cancelled (`Code::Aborted`). Calling it is optional.
+  (`Code::Timeout`) or was cancelled (`Code::Aborted`). Any other code counts as `Code::Model`. Calling it is optional.
 - Both take the `Learning` by value: one answer is applied once.
 - **A `Learning` lives one hour.** In Go the limit of time bounds it; here an app could keep one for a week. Later than an
   hour after `prepare_learn`, `apply` changes nothing and says `timeout`. The time is that of `Options::now`, so sleep of the computer
@@ -469,10 +469,11 @@ the record that was shown included.
 - **`forget` wins over everything that began before it**: a `learn`, a note by hand, an import, a switch, a counter that waits in
   `background`. A `learn` then gives an empty result, the others the error `stale`. The look at whether the person was forgotten
   and the save are one step: a lock is held for both, and `forget` waits for it. So a store must not call the `Memory` it serves.
-- **This holds within one `Memory` and its clones, so in one process.** Two running copies of an app, or two `Memory` values, over one
-  database do not know what the other forgot: a `learn` in one can write its note as a new record after a `forget`
-  in the other. Everything else here is safe between processes, because the store compares revisions. An app that can run
-  twice should let only one copy run, or have `forget` done by the copy that learns.
+- **This holds within one `Memory`, its clones and those of `with_rules`, so in one process.** Two running copies of an app,
+  or two values of `Memory::new`, over one database do not know what the other forgot: a `learn` in one can write its note
+  as a new record after a `forget` in the other. An `Adding` in one also does not know of a `clear` in the other. The rest is
+  safe between processes, because the store compares revisions and the record itself says what was cleared, dropped or
+  switched. An app that can run twice should let only one copy run, or erase in the copy that learns.
 - `recall` and `learn` never give a `Result`: the reason is in `error`, so that `?` cannot fail an answer.
 
 **A note written by hand** has the same two steps when the model should choose its group and person:
@@ -545,6 +546,7 @@ For SQLite, with any binding:
 
 ```sql
 PRAGMA secure_delete = ON;   -- else the text of a removed note stays in free pages of the file
+PRAGMA journal_mode = WAL;   -- or one connection for all threads; else writers may get "database is locked"
 PRAGMA busy_timeout = 1000;
 
 CREATE TABLE memory (user TEXT PRIMARY KEY, data TEXT NOT NULL, rev INTEGER NOT NULL, purge_at INTEGER);
@@ -560,6 +562,9 @@ SELECT user FROM memory WHERE purge_at <= :now ORDER BY purge_at LIMIT :limit;
 -- count, for each counter, in one transaction
 INSERT INTO memory_count VALUES (:user, :day, :name, :value)
   ON CONFLICT DO UPDATE SET value = value + excluded.value;
+-- counts; a CounterRow for each row will do, or one for each user and day
+SELECT user, day, name, value FROM memory_count
+  WHERE day BETWEEN :from AND :to AND (:user IS NULL OR user = :user);
 ```
 
 With a write-ahead log the old text also stays in the `-wal` file until a checkpoint. Backups are the app's business.
@@ -575,10 +580,12 @@ With a write-ahead log the old text also stays in the `-wal` file until a checkp
   to the disk before the answer begins**. A desktop app should give a `background`
   (`Fn(Box<dyn FnOnce() + Send>)`), one that hands the job to a thread of its own, as the example does. What fails there is ignored, and a job lost when the app closes loses numbers, never notes.
 - **Codes** are one enum, `Code`, `#[non_exhaustive]`, with `Other(String)` for one that this version does not know,
-  such as a counter `failed_<code>` that a later version wrote. `Error` has `code()` and the store's error as its `source()`. Printed, with `{:?}` too, it shows only the code: what a store says may hold anything.
+  such as a counter `failed_<code>` that a later version wrote. `Error` has `code()` and the store's error as its `source()`. Printed,
+  with `{:?}` too, it shows only the code: what a store says may hold anything.
 - **The day** of the statistics is that of UTC, or of `Options::utc_offset`, a function from a time to minutes, because the
   standard library knows no time zones. `Options::now` replaces the clock.
-- **Rules** are one value for a `Memory`. An app with rules that differ makes several over the same `Arc` store.
+- **Rules** are one value for a `Memory`. An app with rules that differ makes others with
+  `memory.with_rules(&rules)`: they share the store and what is known of `forget`.
 - **No statistics of the owner** (`Admin`): there is one user. `CountsQuery::user` is already an `Option`, so they can come
   later without a change to `Store`.
 - **Contract and version** need no check: the core is part of the program. `memory.version()` gives them all the same.
