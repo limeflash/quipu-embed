@@ -268,8 +268,8 @@ pub fn asks(input: &Value) -> Result<Fields, Code> {
 #[cfg(test)]
 mod tests {
     use crate::{
+        fixture::{Memory, error, quoted},
         json::{self, Value},
-        testing::{Memory, error, quoted},
     };
 
     fn text<'a>(reply: &'a Value, key: &str) -> &'a str {

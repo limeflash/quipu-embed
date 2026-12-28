@@ -1,9 +1,9 @@
 //! The rules of "What code checks" and of undo, one test for each.
 
 use crate::{
+    fixture::{Memory, column, error, quoted, reasons},
     json::{self, Value},
     state::DAY,
-    testing::{Memory, column, error, quoted, reasons},
 };
 
 const WESTERNS: &str = r#"{"do":"add","text":"Любит вестерны","quote":"люблю вестерны"}"#;

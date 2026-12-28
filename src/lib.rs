@@ -3,12 +3,12 @@
 
 mod ask;
 mod change;
+#[cfg(test)]
+mod fixture;
 #[doc(hidden)]
 pub mod json;
 mod recall;
 mod state;
-#[cfg(test)]
-mod testing;
 mod text;
 
 use json::Value;
@@ -37,13 +37,17 @@ pub fn call(input: &str) -> String {
 
 fn run(raw: &str) -> Result<Fields, Code> {
     let input = json::parse(raw).ok_or("input")?;
-    match state::string(&input, "do")? {
+    answer(&input)
+}
+
+fn answer(input: &Value) -> Result<Fields, Code> {
+    match state::string(input, "do")? {
         "version" => Ok(version()),
-        "prepare" => ask::prepare(&input),
-        "sort" => ask::sort(&input),
-        "asks" => ask::asks(&input),
-        "recall" => recall::recall(&input),
-        operation => change::run(operation, &input),
+        "prepare" => ask::prepare(input),
+        "sort" => ask::sort(input),
+        "asks" => ask::asks(input),
+        "recall" => recall::recall(input),
+        operation => change::run(operation, input),
     }
 }
 
@@ -62,7 +66,7 @@ fn version() -> Fields {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Memory, error};
+    use crate::fixture::{Memory, error};
 
     #[test]
     fn version_comes_from_the_manifest() {

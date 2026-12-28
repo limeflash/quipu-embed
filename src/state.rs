@@ -563,8 +563,8 @@ pub fn now(input: &Value) -> Result<u64, Code> {
 mod tests {
     use super::*;
     use crate::{
+        fixture::{Memory, column, error},
         json,
-        testing::{Memory, column, error},
     };
 
     fn log_length(memory: &Memory) -> usize {

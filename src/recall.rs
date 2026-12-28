@@ -88,8 +88,8 @@ pub fn recall(input: &Value) -> Result<Fields, Code> {
 mod tests {
     use super::HEADER;
     use crate::{
+        fixture::{Memory, column},
         json::Value,
-        testing::{Memory, column},
     };
 
     fn films() -> Memory {
