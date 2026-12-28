@@ -74,6 +74,7 @@ type promptReply struct {
 	replyHead
 	System string `json:"system"`
 	User   string `json:"user"`
+	Schema string `json:"schema"` // only from a core that knows the argument
 	Asked  Asked  `json:"asked"`
 }
 

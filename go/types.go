@@ -71,6 +71,9 @@ type ModelRequest struct {
 	UserID string // whose memory this is, so that an app can charge the right budget
 	System string
 	User   string
+	// Schema is a JSON schema of the reply, for a model that can be held to one; empty with a core
+	// before 0.4.0. Put it into the request as it is: the order of its fields matters.
+	Schema string
 }
 
 // ModelReply is what the model said and what it cost.

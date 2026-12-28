@@ -7,6 +7,10 @@ One number for the core and the wrappers. What a core and a wrapper promise each
 
 Contract 1. Reads and writes record format 1, as before.
 
+- The app's model also gets `schema`, a JSON schema of the reply: in JavaScript `model({system, user, schema, signal})`, in Go
+  `ModelRequest.Schema`. llama-server and APIs with structured output can hold a model to it. An app that does not look
+  at it notices nothing, and the text for the model is the same. In the core it is the argument `"schema":true` of
+  `prepare` and `sort`; with an earlier core there is no schema. docs/DESIGN.md, "The schema of the reply".
 - The C functions of the `.wasm` moved to a package of their own, `quipu-embed-wasm` in `wasm/`. The command that builds
   the core, the name of the file and its place are the same. A program in Rust that depends on `quipu-embed` no longer
   builds a dynamic library beside it. Whoever built a native library with `qe_call` finds it under the same name.

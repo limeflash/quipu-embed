@@ -2,7 +2,7 @@
 
 use crate::{
     Code, Fields,
-    json::Value,
+    json::{self, Value, object},
     recall::choose,
     state::{Settings, State, optional_string, string},
     text::{Asked, Message, note_text, one_line},
@@ -122,6 +122,95 @@ fn asked_value(asked: Option<Asked>) -> Value {
     asked.map(Asked::name).into()
 }
 
+fn typed(name: &'static str) -> Value {
+    object([("type", name.into())])
+}
+
+fn list_of(items: Value) -> Value {
+    object([("type", "array".into()), ("items", items)])
+}
+
+fn one_of<'a>(words: impl Iterator<Item = &'a str>) -> Value {
+    let words = words.map(Value::from).collect();
+    object([("type", "string".into()), ("enum", Value::Arr(words))])
+}
+
+/// One of these ids or an empty string, which means what a missing field means.
+fn id_or_none<'a>(ids: impl Iterator<Item = &'a str>) -> Value {
+    let mut words: Vec<&str> = Vec::new();
+    for id in ids.chain([""]) {
+        if !words.contains(&id) {
+            words.push(id);
+        }
+    }
+    one_of(words.into_iter())
+}
+
+/// An object with all of these fields and no other: the strict modes of some APIs take only that.
+fn shape(fields: Vec<(&'static str, Value)>) -> Value {
+    let required = fields.iter().map(|&(name, _)| name.into()).collect();
+    object([
+        ("type", "object".into()),
+        ("properties", object(fields)),
+        ("required", Value::Arr(required)),
+        ("additionalProperties", false.into()),
+    ])
+}
+
+fn group_schema(settings: &Settings) -> Value {
+    id_or_none(settings.rules.groups.iter().map(|group| group.id.as_str()))
+}
+
+fn person_schema(settings: &Settings) -> Value {
+    id_or_none(settings.people.iter().map(|person| person.id.as_str()))
+}
+
+/// The form of the reply that `instructions` asks for. Models write the fields in this order, so
+/// `said` stands first: docs/DESIGN.md, "The schema of the reply".
+fn reply_schema(settings: &Settings) -> Value {
+    let change = |operation: &'static str, numbered: bool, written: bool| {
+        let mut fields = vec![("do", one_of([operation].into_iter()))];
+        if numbered {
+            fields.push(("id", typed("integer")));
+        }
+        if written {
+            fields.push(("text", typed("string")));
+            if !settings.rules.groups.is_empty() {
+                fields.push(("group", group_schema(settings)));
+            }
+            if !settings.people.is_empty() {
+                fields.push(("person", person_schema(settings)));
+            }
+        }
+        fields.push(("quote", typed("string")));
+        shape(fields)
+    };
+    let changes = vec![
+        change("add", false, true),
+        change("replace", true, true),
+        change("remove", true, false),
+    ];
+    shape(vec![
+        ("said", list_of(typed("string"))),
+        ("changes", list_of(object([("anyOf", Value::Arr(changes))]))),
+    ])
+}
+
+/// Add the schema when it is asked for. It is not in every reply, because the shared cases of
+/// earlier releases compare whole replies.
+fn with_schema(
+    input: &Value,
+    mut fields: Fields,
+    schema: impl FnOnce() -> Value,
+) -> Result<Fields, Code> {
+    match input.get("schema") {
+        None | Some(Value::Null | Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => fields.push(("schema", json::to_string(&schema()).into())),
+        Some(_) => return Err("input"),
+    }
+    Ok(fields)
+}
+
 pub fn prepare(input: &Value) -> Result<Fields, Code> {
     let state = State::parse(input.get("state"))?;
     let settings = Settings::parse(input)?;
@@ -141,11 +230,12 @@ pub fn prepare(input: &Value) -> Result<Fields, Code> {
     block(&mut user, "assistant", before);
     block(&mut user, "message", message);
 
-    Ok(vec![
+    let fields = vec![
         ("system", instructions(&settings, &read).into()),
         ("user", user.into()),
         ("asked", asked_value(read.asked())),
-    ])
+    ];
+    with_schema(input, fields, || reply_schema(&settings))
 }
 
 /// Asks the model for the group and the person of a note written by hand. A note that `add` would
@@ -160,7 +250,13 @@ pub fn sort(input: &Value) -> Result<Fields, Code> {
     let mut user = String::new();
     people_block(&mut user, &settings);
     block(&mut user, "note", &text);
-    Ok(vec![("system", system.into()), ("user", user.into())])
+    let fields = vec![("system", system.into()), ("user", user.into())];
+    with_schema(input, fields, || {
+        shape(vec![
+            ("group", group_schema(&settings)),
+            ("person", person_schema(&settings)),
+        ])
+    })
 }
 
 /// Whether the person asks to remember or to forget: no model and no record.
@@ -318,6 +414,47 @@ mod tests {
         let plain = memory.call("prepare", r#""message":"Remember that film?""#);
         assert_eq!(plain.get("asked"), Some(&Value::Null));
         assert!(!text(&plain, "system").contains("directly asks"));
+    }
+
+    #[test]
+    fn the_schema_comes_only_when_asked_for_and_changes_no_text() {
+        let mut memory = Memory::new();
+        memory.settings = r#""people":[{"id":"u7","name":"Ann"}],
+            "rules":{"groups":[{"id":"taste","about":"films"},{"id":"taste","about":"books"}]}"#
+            .to_owned();
+        for (operation, fields) in [
+            ("prepare", r#""message":"Кино""#),
+            ("sort", r#""text":"Любит кино""#),
+        ] {
+            let plain = memory.call(operation, fields);
+            for no in ["null", "false"] {
+                let reply = memory.call(operation, &format!(r#"{fields},"schema":{no}"#));
+                assert_eq!(reply, plain);
+            }
+            let asked = memory.call(operation, &format!(r#"{fields},"schema":true"#));
+            for key in ["system", "user"] {
+                assert_eq!(asked.get(key), plain.get(key), "{operation}");
+            }
+            let schema = text(&asked, "schema");
+            assert!(json::parse(schema).is_some(), "{schema}");
+            assert!(schema.contains(r#""enum":["taste",""]"#), "{schema}");
+            assert!(schema.contains(r#""enum":["u7",""]"#), "{schema}");
+        }
+        assert_eq!(
+            error(r#"{"do":"prepare","message":"a","schema":1}"#),
+            "input"
+        );
+    }
+
+    #[test]
+    fn the_schema_names_only_what_the_instructions_name() {
+        let mut memory = Memory::new();
+        let bare = memory.call("prepare", r#""message":"Кино","schema":true"#);
+        let schema = text(&bare, "schema");
+        assert!(!schema.contains("group") && !schema.contains("person"));
+        // The model must write out what was said before it proposes changes.
+        assert!(schema.starts_with(r#"{"type":"object","properties":{"said":"#));
+        assert!(schema.ends_with(r#""required":["said","changes"],"additionalProperties":false}"#));
     }
 
     #[test]

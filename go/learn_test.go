@@ -3,6 +3,7 @@ package quipuembed_test
 import (
 	"context"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -41,6 +42,20 @@ func learning(h heldModel, user *quipuembed.UserMemory, input quipuembed.LearnIn
 	go func() { results <- user.Learn(context.Background(), input) }()
 	<-h.called
 	return results
+}
+
+func TestTheModelGetsTheSchemaOfItsReply(t *testing.T) {
+	f := newFixture(t, func(c *config) { c.Rules = tasteRules })
+	f.user.Learn(bg, quipuembed.LearnInput{Message: "Кстати, я не люблю ужасы."})
+	must(f.user.Notes.Add(bg, "Любит вестерны", quipuembed.AddOptions{}))(t)
+	version := must(f.memory.Version(bg))(t).Version
+	older := version == "" || regexp.MustCompile(`^0\.[0-3]\.`).MatchString(version)
+	for i, first := range []string{`{"said":`, `{"group":`} {
+		schema := f.model.Requests()[i].Schema
+		if older != (schema == "") || !older && !strings.Contains(schema, `"properties":`+first) {
+			t.Fatalf("schema of a core %q: %q", version, schema)
+		}
+	}
 }
 
 func TestLearnSavesAndReports(t *testing.T) {
