@@ -31,6 +31,14 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - run: cargo run --example assistant
+      - name: Documentation
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: A program that depends on it
+        shell: bash
+        run: bash scripts/consumer.sh
       - run: cargo build --release --target wasm32-unknown-unknown
       - run: node --test "js/*.test.js"
       - uses: actions/upload-artifact@v4

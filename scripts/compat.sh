@@ -14,6 +14,10 @@ root=$(pwd -W 2>/dev/null || pwd) # Git Bash on Windows: a path that Node and Go
 built=target/wasm32-unknown-unknown/release/quipu_embed.wasm
 test -f "$built" || { echo "build the core first"; exit 1; }
 
+# The program that uses the native API: js/compat.test.js gives it records and takes them from it.
+cargo build --manifest-path consumer/Cargo.toml --target-dir target/consumer
+consumer=$root/target/consumer/debug/consumer
+
 # check <commit or tag> [tests of its wrappers to leave out: JavaScript, Go]
 check() {
   local previous=$1 js_exception=${2:-} go_exception=${3:-}
@@ -27,7 +31,8 @@ check() {
   (cd "$old/src" && cargo build --release --target wasm32-unknown-unknown --target-dir ../build)
 
   echo "== records of each core, read by the other"
-  QUIPU_EMBED_PREVIOUS_WASM="$root/$core" node --test js/compat.test.js
+  QUIPU_EMBED_CONSUMER="$consumer" QUIPU_EMBED_PREVIOUS_WASM="$root/$core" \
+    node --test js/compat.test.js
 
   echo "== the wrappers of now with the core of $previous"
   QUIPU_EMBED_WASM="$root/$core" node --test js/real.test.js js/version.test.js js/import.test.js

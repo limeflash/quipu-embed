@@ -1,0 +1,12 @@
+# A program that uses quipu-embed as an app does: outside its workspace, by a dependency.
+# scripts/consumer.sh builds it in every way an app might, runs it and looks at its symbols.
+[workspace]
+
+[package]
+name = "consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+quipu-embed = { path = ".." }
