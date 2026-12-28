@@ -65,8 +65,8 @@ jobs:
       - name: No crates
         shell: bash
         run: |
-          if cargo tree --prefix none --edges normal,build,dev | tail -n +2 | grep -q .; then
-            echo "Cargo.toml must have no dependencies"; exit 1
+          if cargo tree --workspace --prefix none --edges normal,build,dev | grep -vE '^$|^quipu-embed(-wasm)? v'; then
+            echo "no package may have dependencies"; exit 1
           fi
 
   compatible:

@@ -42,6 +42,7 @@ check() {
 }
 
 # The earlier releases. A wrapper of them expects the core to have its own version.
+check 7596c403bd0a6f612c2b4dde02c8572be8c05fcc 'the version of the real core' '^TestTheVersionOfTheCore$' # 0.3.1
 check v0.3.0 'the version of the real core' '^TestTheVersionOfTheCore$'
 check v0.2.0 'the version of the real core' '^TestTheVersionOfTheCore$'
 

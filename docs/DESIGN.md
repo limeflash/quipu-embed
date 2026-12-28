@@ -359,19 +359,272 @@ second process. The core and the JavaScript wrapper stay without dependencies.
 that keeps several projects in one database gives each its own store value, bound to the project, or puts the project into
 the id of the person. The core keeps nothing between calls.
 
+## Native API (Rust)
+
+For a program in Rust, for example a desktop app with one user and SQLite. It does what the Go wrapper does, with the
+same names, codes, limits of notes and counters; everything in the sections above holds unless this one says otherwise.
+The core is linked in: no WebAssembly, no `.wasm` to carry. *Designed for 0.4.0, not built yet.*
+
+```toml
+quipu-embed = { git = "https://github.com/limeflash/quipu-embed", tag = "v0.4.0" }   # Rust 1.100 or later
+```
+
+```rust
+let memory = Memory::new(store, Options { rules, ..Options::default() });   // Clone, Send + Sync
+let m = memory.user("me")?;                                  // an empty id is an error
+let recalled = m.recall(message);                            // block, used, total, error
+
+match m.prepare_learn(LearnInput { message, before, from, people }) {
+    Prepared::Ask(learning) => {                             // Send + 'static: may go to another thread
+        let reply = ask_model(learning.request())?;          // the app's own call: system, user, schema
+        let learned = learning.apply(reply);                 // changes, refused, asked, error
+    }
+    Prepared::Done(learned) => {}                            // memory is off, or it failed: see learned.error
+}
+
+let undone = m.undo(&numbers)?;                              // undone, refused
+let notes = m.notes().list()?;                               // add, prepare_add, import, edit, remove, clear, export
+let changes = m.drop_conversations(&["c42"])?;
+let on = m.enabled()?;
+m.set_enabled(false, true)?;                                 // the second: also remove every note
+let stats = m.stats(&Period { from, to, by: By::Day })?;
+m.forget()?;
+let asked = memory.asks(message);
+let purged = memory.purge(100)?;                             // cleaned, failed, more
+```
+
+### Packages
+
+The repository is a workspace of two packages, both without crates:
+
+- **`quipu-embed`**, at the root: the core and this API, an ordinary Rust library. It exports no C symbol. `call` stays.
+- **`quipu-embed-wasm`**, in `wasm/`: `qe_alloc`, `qe_call` and `qe_out` over `quipu_embed::call`, a `cdylib` whose file
+  is still named `quipu_embed`. It is a default member, so `cargo build --target wasm32-unknown-unknown --release` at the
+  root gives the same `target/wasm32-unknown-unknown/release/quipu_embed.wasm` as before.
+
+A Rust app depends on the first and never builds the second, so there is nothing to switch off. The other way, one
+package with the exports behind a feature, was tried and is worse: Cargo cannot leave out `cdylib` for a dependency, so
+every app also links a `quipu_embed.dll` (`.so`, `.dylib`) that nobody uses, for each of its targets. Tried with 0.3.0
+on Windows:
+
+| | One package | Two |
+|---|---|---|
+| The `.wasm` | 137,909 bytes | 119,378 bytes |
+| A stray library built for an app that depends on it | yes | no |
+
+This API is left out of `wasm32-unknown-unknown`, which has no clock, so the `.wasm` cannot grow by it.
+
+### From types to the core
+
+The API fills the tree that the core's JSON is parsed into and calls the same entry (`run`) with it, then reads the
+types from the tree of the reply. It makes no text of the request or the reply; only the record is text, because the store
+keeps text. So there is one entry for every language, no rule is written twice, and the shared cases and the test
+with broken requests cover it. Calling the functions behind it with types would save little. Measured with 200 notes
+through `call`, which does make the text both ways, so this is the upper bound (a desktop, release build, median of 200):
+
+| | Notes of 60 characters (record 52 KB) | Notes of 400 (174 KB) |
+|---|---|---|
+| `recall` | 1.6 ms | 9.0 ms |
+| `prepare` | 1.4 ms | 8.1 ms |
+| `apply` | 2.3 ms | 8.6 ms |
+| of it, parsing the text of a record once | 0.3 ms | 0.4 ms |
+
+### Learn in two steps
+
+`prepare_learn` reads the record and gives the request. The app calls its model as it likes: blocking, async, with its own
+limit of time. `apply` takes the reply, checks it against a **fresh** read and saves. `Learning` owns all it needs,
+the record that was shown included.
+
+- **Dropped, it writes nothing**, neither a note nor a counter. This is how an app cancels. Once `apply` has begun it runs
+  to its end; it is a matter of milliseconds, and what it did can be undone.
+- `learning.failed(code, tokens)` instead of `apply` counts a model that failed (`Code::Model`), ran out of time
+  (`Code::Timeout`) or was cancelled (`Code::Aborted`). Calling it is optional.
+- Both take the `Learning` by value: one answer is applied once.
+- **A `Learning` lives one hour.** In Go the limit of time bounds it; here an app could keep one for a week. Later than an
+  hour after `prepare_learn`, `apply` changes nothing and says `timeout`. The time is that of `Options::now`, so sleep of the computer
+  counts, and a clock that was set back by more than an hour ends it as well. What this keeps out:
+  - What `clear`, `drop_conversations` and `set_enabled` did stands for ever: `epoch` only grows and is in the record.
+  - After `forget` there is no record and no `epoch`. The `Memory` remembers, while the program runs, that it forgot this person, and a
+    `Learning` from before writes nothing, even when a new record was begun meanwhile. A second program over the same
+    database does not know that.
+  - An undone or removed message is in `forgotten` until 200 others came after it. For its own late answer to bring a note back, the
+    person would have to undo or remove notes of 200 other messages within that hour, while the same message is being learned a second time.
+    Go has the same gap, within its 20 seconds.
+- **Lost races** are those of Go: when `save` says false, `apply` reads and applies again, three times at most, then the
+  error is `conflict`; the model is not asked again. The edits by hand and `undo` do the same.
+- **Undo on another thread while a `learn` is under way**: whichever saves second reads again. A message whose change was undone is in
+  `forgotten`, so its own late answer adds nothing. A note that the undo changed no longer has the text the
+  model saw, and a `replace` of it is refused as `id`.
+- `clear`, `drop_conversations` and `set_enabled` win over a `learn` that began earlier (`stale`). When the record was there and is
+  gone after `forget`, nothing is written.
+- `recall` and `learn` never give a `Result`: the reason is in `error`, so that `?` cannot fail an answer.
+
+**A note written by hand** has the same two steps when the model should choose its group and person:
+`notes().prepare_add(text, people)?` gives an `Adding` with `request()`, `apply(reply)` and `without_model()`. A note
+the core refuses, a password for one, is an error before there is a request. An answer that cannot be read adds the note
+without a place. A dropped `Adding` writes nothing, so after a failed model the app calls `without_model()`, or the person's note
+is lost. An `Adding` lives an hour too, then both are the error `timeout`. When the person cleared or forgot everything
+after `prepare_add`, both are the error `stale`: the note was written before that. `notes().add(text, people)` never asks the model.
+
+### The schema of the reply
+
+`ModelRequest` is `{system, user, schema}`. `schema` is a JSON schema of the reply as text, for llama-server
+(`response_format`, `json_schema`) and for APIs with structured output. For `prepare`, with groups and people:
+
+```json
+{"type":"object","properties":{
+  "said":{"type":"array","items":{"type":"string"}},
+  "changes":{"type":"array","items":{"anyOf":[
+    {"type":"object","properties":{"do":{"type":"string","enum":["add"]},"text":{"type":"string"},
+      "group":{"type":"string","enum":["taste",""]},"person":{"type":"string","enum":["u7",""]},"quote":{"type":"string"}},
+     "required":["do","text","group","person","quote"],"additionalProperties":false},
+    {"…":"replace: the same with an integer id after do"},
+    {"…":"remove: do, id, quote"}]}}},
+ "required":["said","changes"],"additionalProperties":false}
+```
+
+- **It guards the form only.** Every check of the core stays, and a reply made without it is read as before.
+- `said` stands first, and the model must write it first: see What the model is asked. llama-server writes required
+  properties in the order of the schema. **So an app must put the schema into its request as text.** A JSON library that
+  sorts the keys, as `serde_json` does by default, would put `changes` before `said`.
+- Every property is required and the ids of groups and people are an `enum` with an empty string, because strict
+  modes of APIs want all of them. Empty means what a missing one means,
+  in every core so far: the fallback group, no person, or for a `replace` those of the note.
+- `id` is any integer, not a list of the notes shown: a model that must choose from a list would name a wrong note that
+  exists, and the check would let it pass.
+- It uses only `type`, `properties`, `required`, `additionalProperties`, `items`, `anyOf` and `enum`, which llama.cpp
+  turns into a grammar. A test runs it through llama-server before the release.
+- **Give the model a limit of tokens for the reply** (`max_tokens`, 1000 for example). Held by a grammar, a small model can go on
+  adding to a list until its context is full. A reply that was cut in the middle is not whole JSON: the error is
+  `answer`, as in Go, and nothing is saved.
+- llama-server does not add the schema to the prompt. The system and the user text stay as they are, byte for byte.
+
+**In the core** it is an optional argument of `prepare` and `sort`: with `"schema":true` the reply also has `schema`, a
+string. An older core ignores the argument, an older wrapper does not send it, and the contract stays 1. It is not in
+every reply although The promise allows that: the shared cases of earlier releases compare whole replies, and
+`scripts/compat.sh` runs them against the core of now.
+
+**JavaScript and Go** ask for it too and pass it to the app's model: `model({system, user, schema, signal})`,
+`ModelRequest.Schema`. In Go it is a `string`, so that a `ModelRequest` can still be compared; it is empty, in JavaScript undefined, with an
+older core. An app that does not look at it notices nothing.
+
+### Store
+
+```rust
+pub trait Store: Send + Sync {
+    fn load(&self, user: &str) -> Result<Option<Record>, StoreError>;            // Record { data: String, rev: i64 }
+    fn save(&self, user: &str, data: &str, rev: Option<i64>, purge_at: Option<u64>) -> Result<bool, StoreError>;
+    fn due(&self, now: u64, limit: usize) -> Result<Vec<String>, StoreError>;    // the oldest first
+    fn count(&self, user: &str, day: &str, counters: &[(String, u64)]) -> Result<(), StoreError>;
+    fn counts(&self, query: &CountsQuery) -> Result<Vec<CounterRow>, StoreError>;
+    fn forget(&self, user: &str) -> Result<(), StoreError>;
+}
+```
+
+`StoreError` is `Box<dyn std::error::Error + Send + Sync>`. The meaning is that of Go: `None` only when there is no
+record, `rev: None` for a new one, `Ok(false)` when someone else wrote first, and a record made again never gets a
+revision that an earlier one had. Times are milliseconds since 1970. `Arc<S>` is a `Store` too, so the app can keep its own handle.
+
+For SQLite, with any binding:
+
+```sql
+PRAGMA secure_delete = ON;   -- else the text of a removed note stays in free pages of the file
+PRAGMA busy_timeout = 1000;
+
+CREATE TABLE memory (user TEXT PRIMARY KEY, data TEXT NOT NULL, rev INTEGER NOT NULL, purge_at INTEGER);
+CREATE INDEX memory_due ON memory (purge_at) WHERE purge_at IS NOT NULL;
+CREATE TABLE memory_count (user TEXT, day TEXT, name TEXT, value INTEGER NOT NULL, PRIMARY KEY (user, day, name));
+
+-- save, rev None; true when one row was written
+INSERT INTO memory VALUES (:user, :data, random(), :purge_at) ON CONFLICT DO NOTHING;
+-- save, rev Some; true when one row was written
+UPDATE memory SET data = :data, rev = random(), purge_at = :purge_at WHERE user = :user AND rev = :rev;
+-- due
+SELECT user FROM memory WHERE purge_at <= :now ORDER BY purge_at LIMIT :limit;
+-- count, for each counter, in one transaction
+INSERT INTO memory_count VALUES (:user, :day, :name, :value)
+  ON CONFLICT DO UPDATE SET value = value + excluded.value;
+```
+
+With a write-ahead log the old text also stays in the `-wal` file until a checkpoint. Backups are the app's business.
+
+### What differs from Go
+
+- **No limits of time.** Nothing here starts a thread. `recall` takes as long as the store does: give the database a short
+  `busy_timeout`. The model's time belongs to the app.
+- **Purge at start.** The app does not run all the time, so it calls `purge` when it starts, on a background thread, and
+  once a day while it runs. It is cheap when nothing is due: one question to the store. `recall` cleans as well. While the app is
+  closed, the text of a removed note can outlive its day until the next start.
+- **After the answer.** Without `Options::background` counters and cleaning run before the call returns, so **every `recall` writes
+  to the disk before the answer begins**. A desktop app should give a `background`
+  (`Fn(Box<dyn FnOnce() + Send>)`), one that hands the job to a thread of its own, as the example does. What fails there is ignored, and a job lost when the app closes loses numbers, never notes.
+- **Codes** are one enum, `Code`, `#[non_exhaustive]`, with `Other(String)` for one that this version does not know,
+  such as a counter `failed_<code>` that a later version wrote. `Error` has `code()` and the store's error as its `source()`; it never
+  holds the text of a note, a message or an answer.
+- **The day** of the statistics is that of UTC, or of `Options::utc_offset`, a function from a time to minutes, because the
+  standard library knows no time zones. `Options::now` replaces the clock.
+- **Rules** are one value for a `Memory`. An app with rules that differ makes several over the same `Arc` store.
+- **No statistics of the owner** (`Admin`): there is one user. `CountsQuery::user` is already an `Option`, so they can come
+  later without a change to `Store`.
+- **Contract and version** need no check: the core is part of the program. `memory.version()` gives them all the same.
+- Structs the app fills in (`Options`, `Rules`, `Limits`, `LearnInput`, `ImportNote`) have a `Default`. Write
+  `..Default::default()`: a new field in them is not counted as a breaking change. Structs it reads are `#[non_exhaustive]`.
+
+**Learn only from what the person writes to the assistant.** Never give `learn` a transcript of a call or a meeting, an
+email or a document: other people speak there, a quote of theirs passes the check, and it becomes a note about this person.
+
+### Panics
+
+The core must not panic on any input, and with `panic = "abort"` nothing would catch it: `catch_unwind` in `call` works
+only when the app unwinds. (In WebAssembly it never worked either; there a trap ends the instance.) With unwinding, this API turns a
+panic of the core into the code `core`. With `abort` it ends the app, so it is a defect to be kept out by tests:
+
+- the test with thousands of broken requests calls the core without `catch_unwind`, with checks of overflow on;
+- the shared cases and the same broken requests also run in the small program below, built with `panic = "abort"`;
+- broken records and broken answers go through this API too;
+- new code here may not use `unwrap`, `expect`, `panic!` or indexing; clippy refuses them. The core has 58 places
+  that clippy calls possible panics (29 of arithmetic, 29 of indexing and slicing). They are left as they are, under the tests: this proves less than
+  a core without them, but rewriting it is a risk of its own.
+
+A panic in the app's store passes through to the caller. No lock is held then, so the `Memory` can still be used.
+
+### Tests and example
+
+- `quipu_embed::testing` has `MemoryStore` and `ScriptedModel`, like `embedtest`.
+- `testing::check_store(&store)` checks the app's own `Store`, for one test in the app. It **writes into the store it is given** and
+  wants an empty one: a database in memory or a file made for the test. It gives an error that says what is wrong: a new record written
+  over one that exists; an old revision accepted, or refused with a change; a revision from before `forget` accepted; a text that
+  comes back different; `due` in a wrong order, over its limit, or with a record that has no `purge_at`; counters that do not add up; a write
+  lost when many threads save at once.
+- `examples/assistant.rs`: recall before the answer, learn after it on a background thread, then undo. It needs neither a
+  model nor a database.
+- **A small program outside the workspace** depends on the package as an app does. CI builds and runs it on Linux, macOS and
+  Windows, with unwinding and with `panic = "abort"`, in debug and release, and looks for `qe_` among its symbols.
+- **Records between the languages**: `scripts/compat.sh` also gives records written by JavaScript, Go and earlier cores to
+  this API and back, and compares the contents.
+
+### Still to be measured
+
+Before the release, and written here:
+
+- `learn` with Gemma 4 E2B, Gemma 4 E4B and Qwen3.5 4B, in Russian and in English, with the schema and without: replies
+  that could be read, facts kept, needless notes, changes that were right;
+- `limits.block` for a model with a small context: 6000 characters are the default, chosen for large models;
+- the table above again, through this API.
+
 ## Versions
 
 An app may replace the core (`.wasm`) apart from its own program, and go back to the earlier one, without losing
 notes.
 
-**One version number** for the core and both wrappers: `Cargo.toml`, `js/package.json`, `Version` in the Go package
+**One version number** for the core and the wrappers: `Cargo.toml` (both packages take it from there), `js/package.json`, `Version` in the Go package
 and the first heading of `CHANGELOG.md` say the same, and CI checks it. A release is the tag `vX.Y.Z`. Go looks for a
 module in a folder under a tag of its own, so the same commit also gets `go/vX.Y.Z`.
 
 **The call `version`** needs no state:
 
 ```json
-{"ok":true,"version":"0.3.1","contract":1,"reads":[1],"writes":1}
+{"ok":true,"version":"0.4.0","contract":1,"reads":[1],"writes":1}
 ```
 
 `contract` is the number of the agreement between a core and a wrapper: the calls, their arguments and replies, and
