@@ -67,7 +67,7 @@ impl Notes {
     /// Writes a note by hand, without the model. It gets the fallback group.
     pub fn add(&self, text: &str) -> Result<Vec<Change>, Error> {
         let args = self.args(text, &[]);
-        self.user.by_hand("add", &args, Counted::default(), None)
+        self.user.by_hand("add", &args, None)
     }
 
     /// Begins to write a note by hand, with the group and the person that the model chooses. A note
@@ -138,13 +138,13 @@ impl Notes {
             ("group", group.into()),
             ("rules", self.user.memory.inner.rules.clone()),
         ];
-        self.user.by_hand("edit", &args, Counted::default(), None)
+        self.user.by_hand("edit", &args, None)
     }
 
     /// Removes a note; the message it came from cannot bring it back.
     pub fn remove(&self, id: u64) -> Result<Vec<Change>, Error> {
         let args = vec![("id", id.into())];
-        self.user.by_hand("remove", &args, Counted::default(), None)
+        self.user.by_hand("remove", &args, None)
     }
 
     /// Removes every note. It cannot be undone.
@@ -176,30 +176,30 @@ impl Adding {
     /// without one.
     pub fn apply(self, reply: impl Into<ModelReply>) -> Result<Vec<Change>, Error> {
         let reply = reply.into();
-        let counted = || {
-            let mut counted = Counted::default();
-            counted.tokens(reply.tokens);
-            counted
-        };
+        // They are spent, whatever becomes of the note.
+        let mut counted = Counted::default();
+        counted.tokens(reply.tokens);
+        let user = &self.user;
+        user.memory.count(&user.id, self.begun.erased, counted);
         let mut args = self.args.clone();
         args.push(("answer", reply.text.as_str().into()));
-        match self.save(&args, counted()) {
-            Err(error) if *error.code() == Code::Answer => self.save(&self.args, counted()),
+        match self.save(&args) {
+            Err(error) if *error.code() == Code::Answer => self.save(&self.args),
             done => done,
         }
     }
 
     /// Saves the note without a place, for when the model gave no reply.
     pub fn without_model(self) -> Result<Vec<Change>, Error> {
-        self.save(&self.args, Counted::default())
+        self.save(&self.args)
     }
 
     /// Too late after an hour: [`Code::Timeout`]. When the person cleared or forgot everything
     /// meanwhile, the note was written before that and goes too: [`Code::Stale`].
-    fn save(&self, args: &Args, counted: Counted) -> Result<Vec<Change>, Error> {
+    fn save(&self, args: &Args) -> Result<Vec<Change>, Error> {
         if self.user.memory.too_late(self.started) {
             return Err(Code::Timeout.into());
         }
-        self.user.by_hand("add", args, counted, Some(self.begun))
+        self.user.by_hand("add", args, Some(self.begun))
     }
 }

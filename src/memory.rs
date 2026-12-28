@@ -288,12 +288,7 @@ impl UserMemory {
         }
         let ids = ids.iter().map(|id| id.as_ref().into()).collect();
         // Saved even when no note goes: it stops a learn from one of these conversations.
-        self.by_hand(
-            "drop",
-            &vec![("from", Value::Arr(ids))],
-            Counted::default(),
-            None,
-        )
+        self.by_hand("drop", &vec![("from", Value::Arr(ids))], None)
     }
 
     /// Whether memory is switched on.
@@ -352,7 +347,6 @@ impl UserMemory {
         &self,
         operation: &'static str,
         args: &Args,
-        mut counted: Counted,
         begun: Option<Begun>,
     ) -> Result<Vec<Change>, Error> {
         let erased = begun.map_or_else(|| self.memory.erased(&self.id), |begun| begun.erased);
@@ -371,6 +365,7 @@ impl UserMemory {
             Some(_) => self.memory.update_unless_erased(&self.id, erased, step)?,
             None => self.memory.update(&self.id, erased, step)?,
         }
+        let mut counted = Counted::default();
         counted.changes(&changes);
         self.memory.count(&self.id, erased, counted);
         Ok(changes)

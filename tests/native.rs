@@ -747,6 +747,22 @@ fn the_model_finds_the_place_of_a_note_by_hand() {
         (3, 6)
     );
 
+    // The tokens are spent, also when the note cannot be saved.
+    let adding = notes.prepare_add("Loves tea", &people).unwrap();
+    notes.add("Loves tea").unwrap();
+    let late = ModelReply {
+        text: r#"{"group":"taste","person":""}"#.into(),
+        tokens: Tokens {
+            input: 3,
+            output: 2,
+        },
+    };
+    assert_eq!(why(adding.apply(late)), Code::Known);
+    assert_eq!(
+        (app.store.total("edited"), app.store.total("tokensIn")),
+        (4, 9)
+    );
+
     // Refused before there is a request.
     assert_eq!(
         why(notes.prepare_add("password: hunter2horse", &people)),

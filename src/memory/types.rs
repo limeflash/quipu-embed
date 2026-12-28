@@ -143,6 +143,7 @@ pub struct Tokens {
 
 /// What the person directly asks for in a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Asked {
     /// To remember something.
     Remember,
@@ -152,6 +153,7 @@ pub enum Asked {
 
 /// Who wrote a note or made a change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Author {
     /// The model, from a conversation.
     Model,
@@ -161,6 +163,7 @@ pub enum Author {
 
 /// What was done to a note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Action {
     /// It is new.
     Add,

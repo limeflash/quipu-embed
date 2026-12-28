@@ -450,8 +450,7 @@ the record that was shown included.
 - `learning.failed(code, tokens)` instead of `apply` counts a model that failed (`Code::Model`), ran out of time
   (`Code::Timeout`) or was cancelled (`Code::Aborted`). Any other code counts as `Code::Model`. Calling it is optional.
 - Both take the `Learning` by value: one answer is applied once.
-- **A `Learning` lives one hour.** In Go the limit of time bounds it; here an app could keep one for a week. Later than an
-  hour after `prepare_learn`, `apply` changes nothing and says `timeout`. The time is that of `Options::now`, so sleep of the computer
+- **A `Learning` lives one hour.** In Go the limit of time bounds it; here an app could keep one for a week. When `apply` is called later than an hour after `prepare_learn`, it changes nothing and says `timeout`. The time is that of `Options::now`, so sleep of the computer
   counts, and a clock that was set back by more than an hour ends it as well. What this keeps out:
   - What `clear`, `drop_conversations` and `set_enabled` did stands for ever: `epoch` only grows and is in the record.
   - After `forget` there is no record and no `epoch`. The `Memory` remembers, while the program runs, that it forgot this
@@ -589,8 +588,8 @@ With a write-ahead log the old text also stays in the `-wal` file until a checkp
 - **No statistics of the owner** (`Admin`): there is one user. `CountsQuery::user` is already an `Option`, so they can come
   later without a change to `Store`.
 - **Contract and version** need no check: the core is part of the program. `memory.version()` gives them all the same.
-- Structs the app fills in (`Options`, `Rules`, `Limits`, `LearnInput`, `ImportNote`) have a `Default`. Write
-  `..Default::default()`: a new field in them is not counted as a breaking change. Structs it reads are `#[non_exhaustive]`.
+- Structs the app fills in (`Options`, `Rules`, `Group`, `Person`, `Limits`, `LearnInput`, `ModelReply`, `Tokens`, `ImportNote`, `Period`) have a `Default`. Write
+  `..Default::default()`: a new field in them is not counted as a breaking change. Structs and enums it reads are `#[non_exhaustive]`, but for `Prepared`, which has two outcomes and no third.
 
 **Learn only from what the person writes to the assistant.** Never give `learn` a transcript of a call or a meeting, an
 email or a document: other people speak there, a quote of theirs passes the check, and it becomes a note about this person.

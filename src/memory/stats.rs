@@ -11,6 +11,7 @@ const LATEST_CHANGED: usize = 10;
 
 /// The step of a series.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Step {
     /// A point for every day; 400 days at most.
     #[default]
