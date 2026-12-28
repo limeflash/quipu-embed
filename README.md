@@ -71,11 +71,11 @@ result, err := mine.Undo(ctx, numbers)
 `Store` is an interface of six methods over your database, `Model` one function. The program stays a single static file
 without cgo: the core runs in [wazero](https://github.com/tetratelabs/wazero), the only dependency. It needs Go 1.25.
 
-Take the package, and `quipu_embed.wasm` from the [release](https://github.com/limeflash/quipu-embed/releases/tag/v0.3.1) of
+Take the package, and `quipu_embed.wasm` from the [release](https://github.com/limeflash/quipu-embed/releases/tag/v0.4.0) of
 the same version to embed into your program:
 
 ```sh
-go get github.com/limeflash/quipu-embed/go@v0.3.1
+go get github.com/limeflash/quipu-embed/go@v0.4.0
 ```
 
 To try it with no key and no database, build the core as above and run `go run ./example` in `go/`.
