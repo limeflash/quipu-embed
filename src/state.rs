@@ -2,7 +2,7 @@
 //! and writes the record back.
 
 use crate::{
-    Code,
+    Reason,
     json::{MAX_NUMBER, Value, object},
 };
 
@@ -256,7 +256,7 @@ impl State {
 
     /// A missing, null or empty record is a new one. Anything else must be whole: a damaged
     /// record is an error, never an empty memory that the next save would write over it.
-    pub fn parse(value: Option<&Value>) -> Result<State, Code> {
+    pub fn parse(value: Option<&Value>) -> Result<State, Reason> {
         match value {
             None | Some(Value::Null) => Ok(State::empty()),
             Some(Value::Obj(members)) if members.is_empty() => Ok(State::empty()),
@@ -431,7 +431,7 @@ pub struct Rules {
 }
 
 impl Rules {
-    fn parse(value: Option<&Value>) -> Result<Rules, Code> {
+    fn parse(value: Option<&Value>) -> Result<Rules, Reason> {
         let value = match value {
             None | Some(Value::Null) => return Ok(Rules::default()),
             Some(value @ Value::Obj(_)) => value,
@@ -462,7 +462,7 @@ pub struct Limits {
 }
 
 impl Limits {
-    pub fn parse(input: &Value) -> Result<Limits, Code> {
+    pub fn parse(input: &Value) -> Result<Limits, Reason> {
         let given = match input.get("limits") {
             None | Some(Value::Null) => None,
             Some(limits @ Value::Obj(_)) => Some(limits),
@@ -491,7 +491,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn parse(input: &Value) -> Result<Settings, Code> {
+    pub fn parse(input: &Value) -> Result<Settings, Reason> {
         let mut people = Vec::new();
         for person in optional_list(input, "people")? {
             people.push(Person {
@@ -524,12 +524,12 @@ impl Settings {
     }
 }
 
-pub fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str, Code> {
+pub fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str, Reason> {
     value.get(key).and_then(Value::as_str).ok_or("input")
 }
 
 /// A missing or null string is empty.
-pub fn optional_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, Code> {
+pub fn optional_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, Reason> {
     match value.get(key) {
         None | Some(Value::Null) => Ok(""),
         Some(Value::Str(text)) => Ok(text),
@@ -537,22 +537,22 @@ pub fn optional_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, Code>
     }
 }
 
-pub fn list<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Code> {
+pub fn list<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Reason> {
     value.get(key).and_then(Value::as_array).ok_or("input")
 }
 
-fn optional_list<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Code> {
+fn optional_list<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Reason> {
     match value.get(key) {
         None | Some(Value::Null) => Ok(&[]),
         Some(_) => list(value, key),
     }
 }
 
-pub fn number(value: &Value, key: &str) -> Result<u64, Code> {
+pub fn number(value: &Value, key: &str) -> Result<u64, Reason> {
     value.get(key).and_then(Value::as_number).ok_or("input")
 }
 
-pub fn now(input: &Value) -> Result<u64, Code> {
+pub fn now(input: &Value) -> Result<u64, Reason> {
     match input.get("now") {
         None => Ok(0),
         Some(value) => value.as_number().ok_or("input"),

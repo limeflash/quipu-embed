@@ -1,7 +1,7 @@
 //! What goes to the model, and what is known of a message without it.
 
 use crate::{
-    Code, Fields,
+    Fields, Reason,
     json::{self, Value, object},
     recall::choose,
     state::{Settings, State, optional_string, string},
@@ -202,7 +202,7 @@ fn with_schema(
     input: &Value,
     mut fields: Fields,
     schema: impl FnOnce() -> Value,
-) -> Result<Fields, Code> {
+) -> Result<Fields, Reason> {
     match input.get("schema") {
         None | Some(Value::Null | Value::Bool(false)) => {}
         Some(Value::Bool(true)) => fields.push(("schema", json::to_string(&schema()).into())),
@@ -211,7 +211,7 @@ fn with_schema(
     Ok(fields)
 }
 
-pub fn prepare(input: &Value) -> Result<Fields, Code> {
+pub fn prepare(input: &Value) -> Result<Fields, Reason> {
     let state = State::parse(input.get("state"))?;
     let settings = Settings::parse(input)?;
     let message = string(input, "message")?;
@@ -240,7 +240,7 @@ pub fn prepare(input: &Value) -> Result<Fields, Code> {
 
 /// Asks the model for the group and the person of a note written by hand. A note that `add` would
 /// refuse for its text is refused here, so that a password never reaches the model.
-pub fn sort(input: &Value) -> Result<Fields, Code> {
+pub fn sort(input: &Value) -> Result<Fields, Reason> {
     let settings = Settings::parse(input)?;
     let text = note_text(string(input, "text")?, settings.limits.text)?;
     let mut system = String::from(
@@ -260,7 +260,7 @@ pub fn sort(input: &Value) -> Result<Fields, Code> {
 }
 
 /// Whether the person asks to remember or to forget: no model and no record.
-pub fn asks(input: &Value) -> Result<Fields, Code> {
+pub fn asks(input: &Value) -> Result<Fields, Reason> {
     let message = Message::new(string(input, "message")?);
     Ok(vec![("asked", asked_value(message.asked()))])
 }

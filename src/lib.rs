@@ -1,5 +1,10 @@
-//! The memory core: one JSON request in, one JSON reply out. It reads no clock, no file and no
-//! network and keeps nothing between calls. The calls are described in docs/DESIGN.md.
+//! Memory for the assistant inside an app.
+//!
+//! A program in Rust uses [`Memory`] over its own [`Store`]; `examples/assistant.rs` shows it whole.
+//!
+//! Beneath it is the core: one JSON request in, one JSON reply out ([`call`]). The core reads no
+//! clock, no file and no network and keeps nothing between calls. Everything here is described in
+//! docs/DESIGN.md.
 
 mod ask;
 mod change;
@@ -7,14 +12,22 @@ mod change;
 mod fixture;
 #[doc(hidden)]
 pub mod json;
+// The .wasm needs none of this, and its target has no clock.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod memory;
 mod recall;
 mod state;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub mod testing;
 mod text;
 
 use json::Value;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use memory::*;
+
 /// Why a request, or one change of it, was not done: the word the reply carries.
-type Code = &'static str;
+type Reason = &'static str;
 /// What a successful reply holds besides `ok`.
 type Fields = Vec<(&'static str, Value)>;
 
@@ -35,12 +48,12 @@ pub fn call(input: &str) -> String {
     json::to_string(&json::object(fields))
 }
 
-fn run(raw: &str) -> Result<Fields, Code> {
+fn run(raw: &str) -> Result<Fields, Reason> {
     let input = json::parse(raw).ok_or("input")?;
     answer(&input)
 }
 
-fn answer(input: &Value) -> Result<Fields, Code> {
+fn answer(input: &Value) -> Result<Fields, Reason> {
     match state::string(input, "do")? {
         "version" => Ok(version()),
         "prepare" => ask::prepare(input),

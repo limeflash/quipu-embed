@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::Code;
+use crate::Reason;
 
 struct Word {
     /// Lowercase, with ё as е.
@@ -67,7 +67,7 @@ pub fn one_line(text: &str) -> String {
 }
 
 /// The text of a note as it is kept, or why it cannot be one.
-pub fn note_text(raw: &str, limit: usize) -> Result<String, Code> {
+pub fn note_text(raw: &str, limit: usize) -> Result<String, Reason> {
     let text = one_line(raw);
     if text.is_empty() {
         Err("text")
