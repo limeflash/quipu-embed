@@ -329,7 +329,8 @@ second process. The core and the JavaScript wrapper stay without dependencies.
 - **A call of the core has five seconds, an import five minutes**, with the making of its instance and without the
   compiling of the core. After that it is stopped, its instance is thrown away and the call is `core`; nothing is saved.
   The caller's context does not interrupt a call that has begun: `Recall` and `Learn` return on time (`timeout`,
-  `aborted`), and the call ends behind them. `Close` gives the calls that run five seconds and then stops them, an import
+  `aborted`), and the call ends behind them. The other operations return when their call does, so an `Import` may
+  outlast the deadline of its context. A call that hangs keeps one of the four instances until its limit. `Close` gives the calls that run five seconds and then stops them, an import
   too; only a compiling that has begun is waited for to its end.
   The limit is for a core that loops for ever, which no released core was seen to do. Go cannot interrupt machine code, and its garbage
   collector waits for it, so one such call would stop the whole program, its timers too. The check wazero needs
@@ -345,7 +346,8 @@ second process. The core and the JavaScript wrapper stay without dependencies.
   The first call, which compiles the core, stays at 32 ms. An app with many long notes on a slow server
   may need a higher `Limits.Recall` than 300 ms. An import takes longer the more notes the person has: with
   `Limits.Notes` at 1200, 200 long ones took over a minute; smaller portions take less each. wazero has a compiler for
-  amd64 and arm64 only. On other processors it interprets, and 200 long notes took 83 s to import and 1.1 s to recall.
+  amd64 and arm64 on the usual systems. Elsewhere it interprets: 200 long notes took 83 s to import, 1.1 s to recall and
+  2.2 s to learn from on the same desktop, so on a weak 32-bit processor even a `Learn` may not fit into its five seconds.
   JavaScript has no such limit: there a core that loops holds its thread.
 - A panic in the app's store or model becomes `store` or `model`: they run in goroutines the app cannot guard.
 - **Statistics as JSON** keep the names of JavaScript, with two differences: failures are in `failed` by code

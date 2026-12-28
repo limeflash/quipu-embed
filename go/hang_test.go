@@ -191,6 +191,9 @@ func TestAHungCallHoldsNoTimerAndNoGarbageCollection(t *testing.T) {
 			defer close(ended)
 			hungCalls(t, c, 1, forever, 2*time.Second)
 		}()
+		for len(c.slots) == 0 {
+			time.Sleep(time.Millisecond)
+		}
 		time.Sleep(hungLimit / 3) // by now the loop runs
 		runtime.GC()
 		<-time.After(10 * time.Millisecond)
@@ -333,10 +336,13 @@ func TestAtTheDeadlineNoClosedInstanceIsKept(t *testing.T) {
 	// A machine may be slow: limits around the time that a call takes here.
 	window := 100 * time.Microsecond
 	for {
-		if _, err := ask(window); err == nil {
+		_, err := ask(window)
+		if err == nil {
 			break
 		}
-		window *= 2
+		if window *= 2; window > callLimit {
+			t.Fatal(err)
+		}
 	}
 	var answered, late int
 	var mu sync.Mutex
