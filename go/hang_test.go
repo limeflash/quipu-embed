@@ -189,7 +189,7 @@ func TestAHungCallHoldsNoTimerAndNoGarbageCollection(t *testing.T) {
 		ended := make(chan struct{})
 		go func() {
 			defer close(ended)
-			hungCalls(t, c, 1, forever, time.Second)
+			hungCalls(t, c, 1, forever, 2*time.Second)
 		}()
 		time.Sleep(hungLimit / 3) // by now the loop runs
 		runtime.GC()
@@ -260,7 +260,14 @@ func TestCloseStopsWhatDoesNotEnd(t *testing.T) {
 		answers(t, c, "1")
 		c.grace = hungLimit
 		var running sync.WaitGroup
-		running.Go(func() { hungCalls(t, c, cap(c.slots), forever, childLimit) })
+		for range cap(c.slots) {
+			running.Go(func() {
+				_, err := c.call(background, forever, childLimit)
+				if CodeOf(err) != CodeCore || !strings.Contains(err.Error(), "closed") {
+					t.Errorf("a call that ran: %v", err)
+				}
+			})
+		}
 		for len(c.slots) < cap(c.slots) {
 			time.Sleep(time.Millisecond)
 		}
@@ -323,10 +330,18 @@ func TestAtTheDeadlineNoClosedInstanceIsKept(t *testing.T) {
 	if _, err := ask(callLimit); err != nil {
 		t.Fatal(err)
 	}
+	// A machine may be slow: limits around the time that a call takes here.
+	window := 100 * time.Microsecond
+	for {
+		if _, err := ask(window); err == nil {
+			break
+		}
+		window *= 2
+	}
 	var answered, late int
 	var mu sync.Mutex
 	for range 5000 {
-		limit := rand.N(300 * time.Microsecond)
+		limit := rand.N(3 * window)
 		var running sync.WaitGroup
 		for range 4 {
 			running.Go(func() {
@@ -355,7 +370,9 @@ func TestAtTheDeadlineNoClosedInstanceIsKept(t *testing.T) {
 			t.Fatalf("answer %s, %v", answer, err)
 		}
 	}
-	t.Logf("%d answered, %d out of time", answered, late)
+	if answered == 0 || late == 0 {
+		t.Fatalf("%d answered, %d out of time: the deadline was never near", answered, late)
+	}
 }
 
 // noting refuses every call and notes the limit it was given.

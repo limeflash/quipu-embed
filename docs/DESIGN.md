@@ -326,14 +326,15 @@ second process. The core and the JavaScript wrapper stay without dependencies.
   that failed is tried again on the next call. An instance serves one call at a time, so there are up to four, made when needed; a caller waiting for one
   can be cancelled. An instance has at most 64 MiB. After a trap, a pointer outside the memory or a reply that is not a
   JSON object, the instance is thrown away and the call is `core`.
-- **A call of the core has five seconds, an import a minute**, with the making of its instance and without the
+- **A call of the core has five seconds, an import five minutes**, with the making of its instance and without the
   compiling of the core. After that it is stopped, its instance is thrown away and the call is `core`; nothing is saved.
   The caller's context does not interrupt a call that has begun: `Recall` and `Learn` return on time (`timeout`,
-  `aborted`), and the call ends behind them. `Close` gives the calls that run five seconds and then stops them.
+  `aborted`), and the call ends behind them. `Close` gives the calls that run five seconds and then stops them, an import
+  too; only a compiling that has begun is waited for to its end.
   The limit is for a core that loops for ever, which no released core was seen to do. Go cannot interrupt machine code, and its garbage
   collector waits for it, so one such call would stop the whole program, its timers too. The check wazero needs
-  (`WithCloseOnContextDone`) goes back to Go on every turn of a loop. That makes a call four to six times
-  slower. Measured with 200 notes on a busy desktop (Ryzen 7 7800X3D, store in memory), without the check and with it:
+  (`WithCloseOnContextDone`) goes back to Go on every turn of a loop. That makes a call three to seven
+  times slower. Measured with 200 notes on a busy desktop (Ryzen 7 7800X3D, store in memory), without the check and with it:
 
   | | Notes of 60 characters | Notes of 400 |
   |---|---|---|
@@ -341,7 +342,10 @@ second process. The core and the JavaScript wrapper stay without dependencies.
   | `Learn`, without the model's time | 11 → 45 ms | 39 → 195 ms |
   | `Import` of all 200 | 0.2 → 1.0 s | 1.4 → 6.9 s |
 
-  The first call, which compiles the core, stays at 32 ms. An app with many long notes on a slow server may need a higher `Limits.Recall` than 300 ms.
+  The first call, which compiles the core, stays at 32 ms. An app with many long notes on a slow server
+  may need a higher `Limits.Recall` than 300 ms. An import takes longer the more notes the person has: with
+  `Limits.Notes` at 1200, 200 long ones took over a minute; smaller portions take less each. wazero has a compiler for
+  amd64 and arm64 only. On other processors it interprets, and 200 long notes took 83 s to import and 1.1 s to recall.
   JavaScript has no such limit: there a core that loops holds its thread.
 - A panic in the app's store or model becomes `store` or `model`: they run in goroutines the app cannot guard.
 - **Statistics as JSON** keep the names of JavaScript, with two differences: failures are in `failed` by code

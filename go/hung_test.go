@@ -48,15 +48,20 @@ func TestAHungCoreLeavesTheRecordAsItWas(t *testing.T) {
 
 		down = "apply"
 		unchanged(learn(f.user, "Читаю стихи").Err)
-		down = "import"
-		_, err := f.user.Notes.Import(bg, notes, quipuembed.ImportOptions{})
-		unchanged(err)
+		imports := !lacksImport(t) // an earlier core has none
+		if imports {
+			down = "import"
+			_, err := f.user.Notes.Import(bg, notes, quipuembed.ImportOptions{})
+			unchanged(err)
+		}
 
 		down = ""
 		if learned := learn(f.user, "Читаю стихи"); learned.Err != nil || len(learned.Changes) != 1 {
 			t.Fatalf("learned %+v", learned)
 		}
-		wantResults(t, must(f.user.Notes.Import(bg, notes, quipuembed.ImportOptions{}))(t), took(3))
+		if imports {
+			wantResults(t, must(f.user.Notes.Import(bg, notes, quipuembed.ImportOptions{}))(t), took(3))
+		}
 	})
 }
 

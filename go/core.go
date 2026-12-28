@@ -23,8 +23,9 @@ const (
 	// a call needs, also on a slow server: it is there for a core that never returns.
 	callLimit = 5 * time.Second
 	// importLimit is that of an import, where every note is compared with all before it: 200 long
-	// ones take seconds.
-	importLimit = time.Minute
+	// ones take seconds, more than a minute when the app allows a thousand notes or when wazero
+	// has no compiler for the processor.
+	importLimit = 5 * time.Minute
 )
 
 // core is what the wrapper needs of the core: one JSON request in, one JSON reply out, within limit.
@@ -110,17 +111,19 @@ func (c *wasmCore) call(
 		answer, err = used.exchange(timed, request)
 	}
 	// wazero closes the module when the context of a call ends, and may do so just after a call
-	// that returned well: past the limit the instance is not kept. While Err is nil, every call
-	// above has already told its watcher to stop, so none of them will close the module later.
-	late := timed.Err() != nil
-	if err != nil {
-		if late {
-			// Not wazero's error: errors.Is takes it for a deadline of the caller.
-			err = errors.New("the core did not answer in time")
+	// that returned well: past the limit neither the answer nor the instance is kept. While Err is
+	// nil, every call above has already told its watcher to stop, so none will close it later.
+	// The error is not wazero's: errors.Is takes that for a deadline of the caller.
+	if timed.Err() != nil {
+		if c.alive.Err() != nil {
+			return nil, errClosed()
 		}
+		err = errors.New("the core did not answer in time")
+	}
+	if err != nil {
 		return nil, &Error{Code: CodeCore, Err: err}
 	}
-	healthy = !late
+	healthy = true
 	return answer, nil
 }
 
@@ -273,8 +276,8 @@ func (i *instance) exchange(ctx context.Context, request []byte) ([]byte, error)
 	return bytes.Clone(view), nil
 }
 
-// close waits for the calls that run, for callLimit at most: then it stops them. It frees
-// everything.
+// close waits for the calls that run, for callLimit at most: then it stops them. A compiling of the
+// core is waited for to its end. It frees everything.
 func (c *wasmCore) close() error {
 	c.once.Do(func() {
 		c.mu.Lock()
