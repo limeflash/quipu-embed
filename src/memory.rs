@@ -13,7 +13,7 @@
 use std::{
     collections::HashMap,
     fmt,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -59,7 +59,9 @@ struct Inner {
     now: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
     utc_offset: Option<Arc<dyn Fn(u64) -> i32 + Send + Sync>>,
     background: Option<Background>,
-    erased: Mutex<HashMap<String, Erased>>,
+    /// Held while the store saves or counts, for reading, and while it erases, for writing. A store
+    /// that panics leaves it usable.
+    erased: RwLock<HashMap<String, Erased>>,
 }
 
 /// How often everything about a person was erased while this program ran. An answer of the model to
@@ -87,7 +89,7 @@ impl Memory {
                 now: options.now,
                 utc_offset: options.utc_offset,
                 background: options.background,
-                erased: Mutex::default(),
+                erased: RwLock::default(),
             }),
         }
     }
@@ -160,29 +162,18 @@ impl Memory {
         self.now().abs_diff(started) > ANSWER_LIFE
     }
 
-    fn erased(&self, user: &str) -> Erased {
-        let erased = self.inner.erased.lock();
-        let erased = erased.unwrap_or_else(PoisonError::into_inner);
-        erased.get(user).copied().unwrap_or_default()
+    fn all_erased(&self) -> RwLockReadGuard<'_, HashMap<String, Erased>> {
+        let erased = self.inner.erased.read();
+        erased.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `erase` and notes it before, for what is about to be saved, and after, for what was
-    /// begun meanwhile.
-    fn erasing<T>(
-        &self,
-        user: &str,
-        note: fn(&mut Erased),
-        erase: impl FnOnce() -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        let mark = || {
-            let erased = self.inner.erased.lock();
-            let mut erased = erased.unwrap_or_else(PoisonError::into_inner);
-            note(erased.entry(user.to_owned()).or_default());
-        };
-        mark();
-        let done = erase()?;
-        mark();
-        Ok(done)
+    fn erasing(&self) -> RwLockWriteGuard<'_, HashMap<String, Erased>> {
+        let erased = self.inner.erased.write();
+        erased.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn erased(&self, user: &str) -> Erased {
+        self.all_erased().get(user).copied().unwrap_or_default()
     }
 }
 
@@ -198,7 +189,7 @@ impl UserMemory {
     /// does, and never fails an answer: see `error`.
     pub fn recall(&self, message: &str) -> RecallResult {
         let memory = &self.memory;
-        let started = memory.now();
+        let (started, erased) = (memory.now(), memory.erased(&self.id));
         let (result, stale) = match self.look(message) {
             Ok(found) => found,
             Err(error) => {
@@ -212,7 +203,7 @@ impl UserMemory {
         counted.add("withMemory", u64::from(!result.block.is_empty()));
         counted.add("recallMs", memory.now().saturating_sub(started));
         counted.failure(result.error.as_ref());
-        memory.count_and(&self.id, counted, move |memory, user| {
+        memory.count_and(&self.id, erased, counted, move |memory, user| {
             if stale {
                 // A cleaning that fails is done by a later call, or by `purge`.
                 let _ = memory.clean(user, false);
@@ -245,6 +236,7 @@ impl UserMemory {
         if numbers.is_empty() {
             return Ok(result);
         }
+        let erased = self.memory.erased(&self.id);
         let numbers = Value::Arr(numbers.iter().map(|&n| n.into()).collect());
         self.memory.update(&self.id, |current| {
             let args = vec![("n", numbers.clone())];
@@ -260,7 +252,7 @@ impl UserMemory {
         })?;
         let mut counted = Counted::default();
         counted.undone(&result.undone);
-        self.memory.count(&self.id, counted);
+        self.memory.count(&self.id, erased, counted);
         Ok(result)
     }
 
@@ -275,7 +267,7 @@ impl UserMemory {
             "drop",
             &vec![("from", Value::Arr(ids))],
             Counted::default(),
-            || Ok(()),
+            None,
         )
     }
 
@@ -287,18 +279,9 @@ impl UserMemory {
 
     /// Switches memory on or off; with `clear` also removes every note.
     pub fn set_enabled(&self, on: bool, clear: bool) -> Result<(), Error> {
-        if clear {
-            let note = |erased: &mut Erased| erased.clears += 1;
-            self.memory
-                .erasing(&self.id, note, || self.switch(on, clear))
-        } else {
-            self.switch(on, clear)
-        }
-    }
-
-    fn switch(&self, on: bool, clear: bool) -> Result<(), Error> {
+        let erased = self.memory.erased(&self.id);
         let (mut turned, mut removed) = (false, 0);
-        self.memory.update(&self.id, |current| {
+        let step = |current| {
             let mut state = state_of(current);
             turned = switched_on(&state) != on;
             if clear {
@@ -310,47 +293,56 @@ impl UserMemory {
                 .memory
                 .invoke("switch", state, vec![("on", on.into())])?;
             switched.write().map(Some)
-        })?;
+        };
+        if clear {
+            self.memory.update_erasing(&self.id, step)?;
+        } else {
+            self.memory.update(&self.id, step)?;
+        }
         let mut counted = Counted::default();
         counted.add("edited", removed as u64);
         if turned {
             counted.add(if on { "turnedOn" } else { "turnedOff" }, 1);
         }
-        self.memory.count(&self.id, counted);
+        self.memory.count(&self.id, erased, counted);
         Ok(())
     }
 
-    /// Removes the record and the counters of the person.
+    /// Removes the record and the counters of the person. Whatever began before it, here or in a clone
+    /// of the [`Memory`], writes nothing after it. Another process does not know of it.
     pub fn forget(&self) -> Result<(), Error> {
-        let note = |erased: &mut Erased| erased.forgets += 1;
-        self.memory.erasing(&self.id, note, || {
-            self.memory
-                .inner
-                .store
-                .forget(&self.id)
-                .map_err(Error::store)
-        })
+        let mut all = self.memory.erasing();
+        all.entry(self.id.clone()).or_default().forgets += 1;
+        self.memory
+            .inner
+            .store
+            .forget(&self.id)
+            .map_err(Error::store)
     }
 
-    /// Applies one change to a fresh read, saves and counts it. `still` is asked right before every
-    /// save whether the change may be made at all.
+    /// Applies one change to a fresh read, saves and counts it. With `since` it is a change that began
+    /// then, and nothing may have been erased after it.
     fn by_hand(
         &self,
         operation: &'static str,
         args: &Args,
         mut counted: Counted,
-        still: impl Fn() -> Result<(), Error>,
+        since: Option<Erased>,
     ) -> Result<Vec<Change>, Error> {
+        let erased = since.unwrap_or_else(|| self.memory.erased(&self.id));
         let mut changes = Vec::new();
-        self.memory.update(&self.id, |current| {
+        let step = |current| {
             let state = state_of(current);
             let reply = self.memory.invoke(operation, state, args.clone())?;
             changes = reply.get("changes")?;
-            still()?;
             reply.write().map(Some)
-        })?;
+        };
+        match since {
+            Some(since) => self.memory.update_unless_erased(&self.id, since, step)?,
+            None => self.memory.update_since(&self.id, erased, step)?,
+        }
         counted.changes(&changes);
-        self.memory.count(&self.id, counted);
+        self.memory.count(&self.id, erased, counted);
         Ok(changes)
     }
 }

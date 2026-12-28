@@ -67,8 +67,7 @@ impl Notes {
     /// Writes a note by hand, without the model. It gets the fallback group.
     pub fn add(&self, text: &str) -> Result<Vec<Change>, Error> {
         let args = self.args(text, &[]);
-        self.user
-            .by_hand("add", &args, Counted::default(), || Ok(()))
+        self.user.by_hand("add", &args, Counted::default(), None)
     }
 
     /// Begins to write a note by hand, with the group and the person that the model chooses. A note
@@ -133,35 +132,30 @@ impl Notes {
             ("group", group.into()),
             ("rules", self.user.memory.inner.rules.clone()),
         ];
-        self.user
-            .by_hand("edit", &args, Counted::default(), || Ok(()))
+        self.user.by_hand("edit", &args, Counted::default(), None)
     }
 
     /// Removes a note; the message it came from cannot bring it back.
     pub fn remove(&self, id: u64) -> Result<Vec<Change>, Error> {
         let args = vec![("id", id.into())];
-        self.user
-            .by_hand("remove", &args, Counted::default(), || Ok(()))
+        self.user.by_hand("remove", &args, Counted::default(), None)
     }
 
     /// Removes every note. It cannot be undone.
     pub fn clear(&self) -> Result<(), Error> {
         let memory = &self.user.memory;
-        let mut removed = 0;
-        let note = |erased: &mut Erased| erased.clears += 1;
-        memory.erasing(&self.user.id, note, || {
-            memory.update(&self.user.id, |current| {
-                let state = state_of(current);
-                removed = length(&state, "notes");
-                memory
-                    .invoke("clear", state, Args::new())?
-                    .write()
-                    .map(Some)
-            })
+        let (mut removed, erased) = (0, memory.erased(&self.user.id));
+        memory.update_erasing(&self.user.id, |current| {
+            let state = state_of(current);
+            removed = length(&state, "notes");
+            memory
+                .invoke("clear", state, Args::new())?
+                .write()
+                .map(Some)
         })?;
         let mut counted = Counted::default();
         counted.add("edited", removed as u64);
-        memory.count(&self.user.id, counted);
+        memory.count(&self.user.id, erased, counted);
         Ok(())
     }
 }
@@ -197,16 +191,9 @@ impl Adding {
     /// Too late after an hour: [`Code::Timeout`]. When the person cleared or forgot everything
     /// meanwhile, the note was written before that and goes too: [`Code::Stale`].
     fn save(&self, args: &Args, counted: Counted) -> Result<Vec<Change>, Error> {
-        let memory = &self.user.memory;
-        if memory.too_late(self.started) {
+        if self.user.memory.too_late(self.started) {
             return Err(Code::Timeout.into());
         }
-        self.user.by_hand("add", args, counted, || {
-            if memory.erased(&self.user.id) == self.erased {
-                Ok(())
-            } else {
-                Err(Code::Stale.into())
-            }
-        })
+        self.user.by_hand("add", args, counted, Some(self.erased))
     }
 }

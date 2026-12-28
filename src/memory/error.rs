@@ -76,7 +76,7 @@ codes! {
     Full = "full",
     /// Not a change, or not a note.
     Shape = "shape",
-    /// Memory was cleared, dropped or switched since then.
+    /// Memory was forgotten, cleared, dropped or switched since then.
     Stale = "stale",
     /// An imported note has a date that is no date.
     Date = "date",
@@ -93,8 +93,7 @@ impl fmt::Display for Code {
 }
 
 /// What every failure of this library is. The text of a note, a message or an answer is never in it;
-/// what the store said is its `source`.
-#[derive(Debug)]
+/// what the store said is its `source`, and only there: it may hold anything.
 pub struct Error {
     code: Code,
     source: Option<StoreError>,
@@ -117,6 +116,14 @@ impl Error {
 impl From<Code> for Error {
     fn from(code: Code) -> Error {
         Error { code, source: None }
+    }
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Error")
+            .field("code", &self.code)
+            .finish_non_exhaustive()
     }
 }
 

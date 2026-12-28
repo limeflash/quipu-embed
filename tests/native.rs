@@ -33,6 +33,8 @@ struct Spy {
     loads: AtomicUsize,
     saves: AtomicUsize,
     down: Mutex<bool>,
+    /// Runs once after a load, before the caller has what was read.
+    after_load: Mutex<Option<Hook>>,
     /// Runs before every save: someone else, faster.
     before_save: Mutex<Option<Hook>>,
 }
@@ -75,7 +77,12 @@ impl Store for Spy {
     fn load(&self, user: &str) -> Result<Option<Record>, StoreError> {
         self.loads.fetch_add(1, SeqCst);
         self.check()?;
-        self.inner.load(user)
+        let found = self.inner.load(user);
+        let hook = self.after_load.lock().unwrap().take();
+        if let Some(mut hook) = hook {
+            hook(&self.inner);
+        }
+        found
     }
 
     fn save(
@@ -400,6 +407,114 @@ fn forget_ends_a_learn_under_way() {
     assert_eq!(learning.apply(adds("I love westerns")).changes.len(), 1);
 }
 
+/// Every way to write, each with what it needs, begun before the person is forgotten.
+fn writers(me: &UserMemory) -> Vec<(&'static str, Job)> {
+    let learning = begin(me, "I love westerns");
+    let adding = me.notes().prepare_add("Loves jazz", &[]).unwrap();
+    let sorted = me.notes().prepare_add("Loves soup", &[]).unwrap();
+    let (add, import, off) = (me.notes(), me.notes(), me.clone());
+    let note = ImportNote {
+        text: "Loves jam".into(),
+        ..ImportNote::default()
+    };
+    vec![
+        (
+            "learn",
+            Box::new(move || drop(learning.apply(adds("I love westerns")))),
+        ),
+        (
+            "without_model",
+            Box::new(move || drop(adding.without_model())),
+        ),
+        ("apply", Box::new(move || drop(sorted.apply("no JSON")))),
+        ("add", Box::new(move || drop(add.add("Loves tea")))),
+        (
+            "import",
+            Box::new(move || drop(import.import(&[note], &[]))),
+        ),
+        (
+            "set_enabled",
+            Box::new(move || drop(off.set_enabled(false, true))),
+        ),
+    ]
+}
+
+#[test]
+fn nothing_comes_back_after_forget() {
+    for known in [true, false] {
+        for writer in 0..6 {
+            for at_save in [true, false] {
+                let app = app();
+                if known {
+                    app.me.notes().add("Old").unwrap();
+                }
+                let (name, write) = writers(&app.me).swap_remove(writer);
+                let me = app.me.clone();
+                let forgetting = Arc::new(Mutex::new(None));
+                let thread = Arc::clone(&forgetting);
+                let hook: Hook = Box::new(move |_| {
+                    let me = me.clone();
+                    let mut thread = thread.lock().unwrap();
+                    if thread.is_none() {
+                        *thread = Some(thread::spawn(move || me.forget().unwrap()));
+                        // Long enough to forget, if nothing makes it wait.
+                        thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                });
+                let place = if at_save {
+                    &app.store.before_save
+                } else {
+                    &app.store.after_load
+                };
+                *place.lock().unwrap() = Some(hook);
+                write();
+                forgetting.lock().unwrap().take().unwrap().join().unwrap();
+                assert_eq!(app.store.data(), None, "{name} {known} {at_save}");
+                let rows = app.store.counts(&days("0001-01-01", "9999-12-31")).unwrap();
+                assert_eq!(rows, [], "{name} {known} {at_save}");
+            }
+        }
+    }
+}
+
+#[test]
+fn counters_do_not_come_back_after_forget() {
+    let jobs = Arc::new(Mutex::new(Vec::<Job>::new()));
+    let queue = Arc::clone(&jobs);
+    let app = app_with(Options {
+        background: Some(Arc::new(move |job| queue.lock().unwrap().push(job))),
+        ..Options::default()
+    });
+    let learning = begin(&app.me, "Чай");
+    app.me.recall("Чай");
+    app.me.notes().add("Loves tea").unwrap();
+    app.me.forget().unwrap();
+    let _ = learning.failed(Code::Model, Tokens::default());
+    let run = || jobs.lock().unwrap().drain(..).for_each(|job| job());
+    run();
+    let rows = || app.store.counts(&days("0001-01-01", "9999-12-31")).unwrap();
+    assert_eq!(rows(), []);
+    app.me.recall("Чай");
+    run();
+    assert_eq!(rows().len(), 1);
+}
+
+#[test]
+fn the_last_moment_of_the_clock_is_a_time_too() {
+    let app = app();
+    for now in [
+        u64::MAX,
+        9_007_199_254_740_991,
+        9_007_199_254_740_990 - DAY,
+        0,
+    ] {
+        app.clock.store(now, SeqCst);
+        app.me.notes().add(&format!("At {now}")).unwrap();
+        assert_eq!(app.me.recall("Чай").total, texts(&app.me).len());
+    }
+    assert_eq!(texts(&app.me).len(), 4);
+}
+
 #[test]
 fn a_learn_adds_to_what_someone_else_wrote() {
     let app = app();
@@ -514,6 +629,7 @@ fn a_store_that_fails_is_the_source_and_never_the_words() {
     let error = learning.apply(adds("Ужасы не люблю")).error.unwrap();
     assert_eq!(error.code(), &Code::Store);
     assert_eq!(error.to_string(), "quipu-embed: store");
+    assert_eq!(format!("{error:?}"), "Error { code: Store, .. }");
     assert!(error.source().unwrap().to_string().contains("disk"));
     assert_eq!(app.me.recall("Чай").error.unwrap().code(), &Code::Store);
     assert_eq!(why(app.me.notes().list()), Code::Store);

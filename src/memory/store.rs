@@ -40,7 +40,8 @@ pub type StoreError = Box<dyn std::error::Error + Send + Sync>;
 /// Keeps the records and the counters of one app. docs/DESIGN.md has the statements for SQLite, and
 /// [`testing::check_store`](crate::testing::check_store) checks an implementation.
 ///
-/// Times are milliseconds since 1970.
+/// Times are milliseconds since 1970. A store must not call the [`Memory`](crate::Memory) it serves:
+/// some calls come while a lock is held.
 pub trait Store: Send + Sync {
     /// Gives `None` only when there is no record. One that cannot be read or decrypted is an error.
     fn load(&self, user: &str) -> Result<Option<Record>, StoreError>;

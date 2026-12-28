@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Action, Author, Change, Error, Job, Memory, Tokens, days::Day};
+use super::{Action, Author, Change, Erased, Error, Job, Memory, Tokens, days::Day};
 
 pub(super) const FAILED: &str = "failed_";
 
@@ -55,9 +55,11 @@ impl Counted {
 
 impl Memory {
     /// Writes the counters after the call, and then does `more`. Statistics never break a call.
+    /// What began before the person was forgotten, at `since`, is not counted any more.
     pub(super) fn count_and(
         &self,
         user: &str,
+        since: Erased,
         counted: Counted,
         more: impl FnOnce(&Memory, &str) + Send + 'static,
     ) {
@@ -65,17 +67,24 @@ impl Memory {
         let day = self.today().to_string();
         let (memory, user) = (self.clone(), user.to_owned());
         self.after(Box::new(move || {
-            if !counted.0.is_empty() {
-                let counters: Vec<_> = counted.0.into_iter().collect();
-                let _ = memory.inner.store.count(&user, &day, &counters);
-            }
+            memory.add_counters(&user, &day, since, counted);
             more(&memory, &user);
         }));
     }
 
-    pub(super) fn count(&self, user: &str, counted: Counted) {
+    pub(super) fn count(&self, user: &str, since: Erased, counted: Counted) {
         if !counted.0.is_empty() {
-            self.count_and(user, counted, |_, _| {});
+            self.count_and(user, since, counted, |_, _| {});
+        }
+    }
+
+    fn add_counters(&self, user: &str, day: &str, since: Erased, counted: Counted) {
+        let counters: Vec<_> = counted.0.into_iter().collect();
+        // Held until they are written, as for a save.
+        let all = self.all_erased();
+        let forgets = all.get(user).map_or(0, |erased| erased.forgets);
+        if !counters.is_empty() && forgets == since.forgets {
+            let _ = self.inner.store.count(user, day, &counters);
         }
     }
 

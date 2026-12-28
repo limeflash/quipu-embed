@@ -454,9 +454,8 @@ the record that was shown included.
   hour after `prepare_learn`, `apply` changes nothing and says `timeout`. The time is that of `Options::now`, so sleep of the computer
   counts, and a clock that was set back by more than an hour ends it as well. What this keeps out:
   - What `clear`, `drop_conversations` and `set_enabled` did stands for ever: `epoch` only grows and is in the record.
-  - After `forget` there is no record and no `epoch`. The `Memory` remembers, while the program runs, that it forgot this person, and a
-    `Learning` from before writes nothing, even when a new record was begun meanwhile. A second program over the same
-    database does not know that.
+  - After `forget` there is no record and no `epoch`. The `Memory` remembers, while the program runs, that it forgot this
+    person, and a `Learning` from before writes nothing, even when a new record was begun meanwhile.
   - An undone or removed message is in `forgotten` until 200 others came after it. For its own late answer to bring a note back, the
     person would have to undo or remove notes of 200 other messages within that hour, while the same message is being learned a second time.
     Go has the same gap, within its 20 seconds.
@@ -467,6 +466,13 @@ the record that was shown included.
   model saw, and a `replace` of it is refused as `id`.
 - `clear`, `drop_conversations` and `set_enabled` win over a `learn` that began earlier (`stale`). When the record was there and is
   gone after `forget`, nothing is written.
+- **`forget` wins over everything that began before it**: a `learn`, a note by hand, an import, a switch, a counter that waits in
+  `background`. A `learn` then gives an empty result, the others the error `stale`. The look at whether the person was forgotten
+  and the save are one step: a lock is held for both, and `forget` waits for it. So a store must not call the `Memory` it serves.
+- **This holds within one `Memory` and its clones, so in one process.** Two running copies of an app, or two `Memory` values, over one
+  database do not know what the other forgot: a `learn` in one can write its note as a new record after a `forget`
+  in the other. Everything else here is safe between processes, because the store compares revisions. An app that can run
+  twice should let only one copy run, or have `forget` done by the copy that learns.
 - `recall` and `learn` never give a `Result`: the reason is in `error`, so that `?` cannot fail an answer.
 
 **A note written by hand** has the same two steps when the model should choose its group and person:
@@ -569,8 +575,7 @@ With a write-ahead log the old text also stays in the `-wal` file until a checkp
   to the disk before the answer begins**. A desktop app should give a `background`
   (`Fn(Box<dyn FnOnce() + Send>)`), one that hands the job to a thread of its own, as the example does. What fails there is ignored, and a job lost when the app closes loses numbers, never notes.
 - **Codes** are one enum, `Code`, `#[non_exhaustive]`, with `Other(String)` for one that this version does not know,
-  such as a counter `failed_<code>` that a later version wrote. `Error` has `code()` and the store's error as its `source()`; it never
-  holds the text of a note, a message or an answer.
+  such as a counter `failed_<code>` that a later version wrote. `Error` has `code()` and the store's error as its `source()`. Printed, with `{:?}` too, it shows only the code: what a store says may hold anything.
 - **The day** of the statistics is that of UTC, or of `Options::utc_offset`, a function from a time to minutes, because the
   standard library knows no time zones. `Options::now` replaces the clock.
 - **Rules** are one value for a `Memory`. An app with rules that differ makes several over the same `Arc` store.
@@ -596,7 +601,7 @@ panic of the core into the code `core`. With `abort` it ends the app, so it is a
   that clippy calls possible panics (29 of arithmetic, 29 of indexing and slicing). They are left as they are, under the tests: this proves less than
   a core without them, but rewriting it is a risk of its own.
 
-A panic in the app's store passes through to the caller. No lock is held then, so the `Memory` can still be used.
+A panic in the app's store passes through to the caller. The lock around a save does not stay broken, so the `Memory` can still be used.
 
 ### Tests and example
 

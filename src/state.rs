@@ -340,7 +340,7 @@ impl State {
     /// When the oldest log entry is due, for the app to keep beside the record.
     pub fn purge_at(&self) -> Value {
         let oldest = self.log.iter().map(|entry| entry.at).min();
-        oldest.map(|at| at + DAY).into()
+        oldest.map(|at| (at + DAY).min(MAX_NUMBER)).into()
     }
 
     pub fn position(&self, id: u64) -> Option<usize> {

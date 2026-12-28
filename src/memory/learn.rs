@@ -3,7 +3,8 @@
 use std::fmt;
 
 use super::{
-    Asked, Code, Error, LearnInput, LearnResult, ModelReply, ModelRequest, Tokens, UserMemory,
+    Asked, Code, Erased, Error, LearnInput, LearnResult, ModelReply, ModelRequest, Tokens,
+    UserMemory,
     counters::Counted,
     records::{Args, Reply, length, state_of, switched_on},
     types::write_people,
@@ -32,7 +33,8 @@ pub struct Learning {
     /// The record the model is shown; `None` when there was none.
     seen: Option<Value>,
     started: u64,
-    forgets: u64,
+    /// What was erased before it began: whoever forgets the person after that ends it.
+    erased: Erased,
 }
 
 impl fmt::Debug for Learning {
@@ -53,18 +55,16 @@ impl UserMemory {
     /// Begins to learn from a message: reads the record and says what to ask the model. Meant to run
     /// beside the answer.
     pub fn prepare_learn(&self, input: LearnInput) -> Prepared {
-        let started = self.memory.now();
-        let result = match self.begin(input, started) {
+        let (started, erased) = (self.memory.now(), self.memory.erased(&self.id));
+        let result = match self.begin(input, started, erased) {
             Ok(Prepared::Ask(learning)) => return Prepared::Ask(learning),
             Ok(Prepared::Done(result)) => result,
             Err(error) => failure(error),
         };
-        Prepared::Done(self.learned(result, started, Tokens::default()))
+        Prepared::Done(self.learned(result, started, erased, Tokens::default()))
     }
 
-    fn begin(&self, input: LearnInput, started: u64) -> Result<Prepared, Error> {
-        // Before the read: whoever forgets the person after this ends the learning.
-        let forgets = self.memory.erased(&self.id).forgets;
+    fn begin(&self, input: LearnInput, started: u64, erased: Erased) -> Result<Prepared, Error> {
         let seen = self.memory.load(&self.id)?.map(|record| record.state);
         let people = write_people(&input.people);
         let args = vec![
@@ -89,19 +89,25 @@ impl UserMemory {
             asked,
             seen,
             started,
-            forgets,
+            erased,
         }))
     }
 
     /// Counts what came of a message.
-    fn learned(&self, result: LearnResult, started: u64, tokens: Tokens) -> LearnResult {
+    fn learned(
+        &self,
+        result: LearnResult,
+        started: u64,
+        erased: Erased,
+        tokens: Tokens,
+    ) -> LearnResult {
         let mut counted = Counted::default();
         counted.add("learns", 1);
         counted.add("learnMs", self.memory.now().saturating_sub(started));
         counted.tokens(tokens);
         counted.changes(&result.changes);
         counted.failure(result.error.as_ref());
-        self.memory.count(&self.id, counted);
+        self.memory.count(&self.id, erased, counted);
         result
     }
 }
@@ -124,14 +130,15 @@ impl Learning {
     pub fn apply(self, reply: impl Into<ModelReply>) -> LearnResult {
         let reply = reply.into();
         let result = self.save(&reply.text).unwrap_or_else(failure);
-        self.user.learned(result, self.started, reply.tokens)
+        self.user
+            .learned(result, self.started, self.erased, reply.tokens)
     }
 
     /// Counts a call of the model that gave no reply: [`Code::Model`], [`Code::Timeout`] or
     /// [`Code::Aborted`]. An app that does not care may drop the `Learning` instead.
     pub fn failed(self, code: Code, tokens: Tokens) -> LearnResult {
         self.user
-            .learned(failure(code.into()), self.started, tokens)
+            .learned(failure(code.into()), self.started, self.erased, tokens)
     }
 
     fn save(&self, answer: &str) -> Result<LearnResult, Error> {
@@ -144,7 +151,7 @@ impl Learning {
             ..LearnResult::default()
         };
         let mut result = nothing();
-        memory.update(&self.user.id, |current| {
+        let saved = memory.update_since(&self.user.id, self.erased, |current| {
             result = nothing();
             // Removed while the model was thinking: it stays removed.
             if self.seen.is_some() && current.is_none() {
@@ -153,23 +160,23 @@ impl Learning {
             let state = state_of(current);
             let entries = length(&state, "log");
             let reply = memory.invoke("apply", state, self.args(answer))?;
-            let learned = LearnResult {
+            result = LearnResult {
                 changes: reply.get("changes")?,
                 refused: reply.get("refused")?,
                 asked: reply.get("asked")?,
                 error: None,
             };
-            let changed = !learned.changes.is_empty();
+            let changed = !result.changes.is_empty();
             let write = reply.write()?;
-            // The last thing before the save. The record may be another one, begun after `forget`.
-            if memory.erased(&self.user.id).forgets != self.forgets {
-                return Ok(None);
-            }
-            result = learned;
+
             let dropped = entries > length(&write.state, "log");
             Ok((changed || dropped).then_some(write))
-        })?;
-        Ok(result)
+        });
+        match saved {
+            // Forgotten meanwhile. The record there is now may be another one, begun after it.
+            Err(error) if *error.code() == Code::Stale => Ok(nothing()),
+            saved => saved.map(|()| result),
+        }
     }
 
     fn args(&self, answer: &str) -> Args {
