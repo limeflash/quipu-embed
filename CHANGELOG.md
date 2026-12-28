@@ -1,7 +1,15 @@
 # Changelog
 
-One number for the core and both wrappers. What a core and a wrapper promise each other is in
+One number for the core and the wrappers. What a core and a wrapper promise each other is in
 [docs/DESIGN.md](docs/DESIGN.md#versions). Every release says which contract it has and which record format it writes.
+
+## 0.4.0
+
+Contract 1. Reads and writes record format 1, as before.
+
+- The C functions of the `.wasm` moved to a package of their own, `quipu-embed-wasm` in `wasm/`. The command that builds
+  the core, the name of the file and its place are the same. A program in Rust that depends on `quipu-embed` no longer
+  builds a dynamic library beside it. Whoever built a native library with `qe_call` finds it under the same name.
 
 ## 0.3.1
 

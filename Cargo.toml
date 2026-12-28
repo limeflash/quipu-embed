@@ -1,16 +1,28 @@
-[package]
-name = "quipu-embed"
-version = "0.3.1"
+[workspace]
+members = ["wasm"]
+# A plain `cargo build --target wasm32-unknown-unknown --release` here makes the .wasm.
+default-members = [".", "wasm"]
+
+[workspace.package]
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Memory for the assistant inside an app or a site"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/limeflash/quipu-embed"
+
+[package]
+name = "quipu-embed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Memory for the assistant inside an app or a site"
 publish = false
 
+# An ordinary library: the C functions of the .wasm are in wasm/, which no program in Rust builds.
 [lib]
 name = "quipu_embed"
-crate-type = ["cdylib", "rlib"]
 
 # Policy: no crates. Everything is std.
 [dependencies]

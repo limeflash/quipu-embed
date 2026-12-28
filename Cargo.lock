@@ -4,4 +4,11 @@ version = 4
 
 [[package]]
 name = "quipu-embed"
-version = "0.3.1"
+version = "0.4.0"
+
+[[package]]
+name = "quipu-embed-wasm"
+version = "0.4.0"
+dependencies = [
+ "quipu-embed",
+]

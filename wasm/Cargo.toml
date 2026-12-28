@@ -1,0 +1,18 @@
+[package]
+name = "quipu-embed-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The WebAssembly file of quipu-embed"
+publish = false
+
+# The file keeps the name quipu_embed.wasm, which apps and wrappers look for.
+[lib]
+name = "quipu_embed"
+crate-type = ["cdylib"]
+doc = false
+
+[dependencies]
+quipu-embed = { path = ".." }

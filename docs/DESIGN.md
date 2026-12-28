@@ -395,7 +395,7 @@ let purged = memory.purge(100)?;                             // cleaned, failed,
 
 ### Packages
 
-The repository becomes a workspace of two packages, both without crates:
+The repository is a workspace of two packages, both without crates:
 
 - **`quipu-embed`**, at the root: the core and this API, an ordinary Rust library. It exports no C symbol. `call` stays.
 - **`quipu-embed-wasm`**, in `wasm/`: `qe_alloc`, `qe_call` and `qe_out` over `quipu_embed::call`, a `cdylib` whose file
@@ -440,6 +440,16 @@ the record that was shown included.
 - `learning.failed(code, tokens)` instead of `apply` counts a model that failed (`Code::Model`), ran out of time
   (`Code::Timeout`) or was cancelled (`Code::Aborted`). Calling it is optional.
 - Both take the `Learning` by value: one answer is applied once.
+- **A `Learning` lives one hour.** In Go the limit of time bounds it; here an app could keep one for a week. Later than an
+  hour after `prepare_learn`, `apply` changes nothing and says `timeout`. The time is that of `Options::now`, so sleep of the computer
+  counts, and a clock that was set back by more than an hour ends it as well. What this keeps out:
+  - What `clear`, `drop_conversations` and `set_enabled` did stands for ever: `epoch` only grows and is in the record.
+  - After `forget` there is no record and no `epoch`. The `Memory` remembers, while the program runs, that it forgot this person, and a
+    `Learning` from before writes nothing, even when a new record was begun meanwhile. A second program over the same
+    database does not know that.
+  - An undone or removed message is in `forgotten` until 200 others came after it. For its own late answer to bring a note back, the
+    person would have to undo or remove notes of 200 other messages within that hour, while the same message is being learned a second time.
+    Go has the same gap, within its 20 seconds.
 - **Lost races** are those of Go: when `save` says false, `apply` reads and applies again, three times at most, then the
   error is `conflict`; the model is not asked again. The edits by hand and `undo` do the same.
 - **Undo on another thread while a `learn` is under way**: whichever saves second reads again. A message whose change was undone is in
@@ -453,7 +463,8 @@ the record that was shown included.
 `notes().prepare_add(text, people)?` gives an `Adding` with `request()`, `apply(reply)` and `without_model()`. A note
 the core refuses, a password for one, is an error before there is a request. An answer that cannot be read adds the note
 without a place. A dropped `Adding` writes nothing, so after a failed model the app calls `without_model()`, or the person's note
-is lost. `notes().add(text, people)` never asks the model.
+is lost. An `Adding` lives an hour too, then both are the error `timeout`. When the person cleared or forgot everything
+after `prepare_add`, both are the error `stale`: the note was written before that. `notes().add(text, people)` never asks the model.
 
 ### The schema of the reply
 
@@ -477,11 +488,15 @@ is lost. `notes().add(text, people)` never asks the model.
   properties in the order of the schema. **So an app must put the schema into its request as text.** A JSON library that
   sorts the keys, as `serde_json` does by default, would put `changes` before `said`.
 - Every property is required and the ids of groups and people are an `enum` with an empty string, because strict
-  modes of APIs want all of them. Empty means what a missing one means: the fallback group, no person, or for a `replace` those of the note.
+  modes of APIs want all of them. Empty means what a missing one means,
+  in every core so far: the fallback group, no person, or for a `replace` those of the note.
 - `id` is any integer, not a list of the notes shown: a model that must choose from a list would name a wrong note that
   exists, and the check would let it pass.
 - It uses only `type`, `properties`, `required`, `additionalProperties`, `items`, `anyOf` and `enum`, which llama.cpp
   turns into a grammar. A test runs it through llama-server before the release.
+- **Give the model a limit of tokens for the reply** (`max_tokens`, 1000 for example). Held by a grammar, a small model can go on
+  adding to a list until its context is full. A reply that was cut in the middle is not whole JSON: the error is
+  `answer`, as in Go, and nothing is saved.
 - llama-server does not add the schema to the prompt. The system and the user text stay as they are, byte for byte.
 
 **In the core** it is an optional argument of `prepare` and `sort`: with `"schema":true` the reply also has `schema`, a
@@ -540,8 +555,9 @@ With a write-ahead log the old text also stays in the `-wal` file until a checkp
 - **Purge at start.** The app does not run all the time, so it calls `purge` when it starts, on a background thread, and
   once a day while it runs. It is cheap when nothing is due: one question to the store. `recall` cleans as well. While the app is
   closed, the text of a removed note can outlive its day until the next start.
-- **After the answer.** Counters and cleaning run before the call returns, or in `Options::background` when it is given
-  (`Fn(Box<dyn FnOnce() + Send>)`). What fails there is ignored, and a job lost when the app closes loses numbers, never notes.
+- **After the answer.** Without `Options::background` counters and cleaning run before the call returns, so **every `recall` writes
+  to the disk before the answer begins**. A desktop app should give a `background`
+  (`Fn(Box<dyn FnOnce() + Send>)`), one that hands the job to a thread of its own, as the example does. What fails there is ignored, and a job lost when the app closes loses numbers, never notes.
 - **Codes** are one enum, `Code`, `#[non_exhaustive]`, with `Other(String)` for one that this version does not know,
   such as a counter `failed_<code>` that a later version wrote. `Error` has `code()` and the store's error as its `source()`; it never
   holds the text of a note, a message or an answer.
@@ -575,6 +591,11 @@ A panic in the app's store passes through to the caller. No lock is held then, s
 ### Tests and example
 
 - `quipu_embed::testing` has `MemoryStore` and `ScriptedModel`, like `embedtest`.
+- `testing::check_store(&store)` checks the app's own `Store`, for one test in the app. It **writes into the store it is given** and
+  wants an empty one: a database in memory or a file made for the test. It gives an error that says what is wrong: a new record written
+  over one that exists; an old revision accepted, or refused with a change; a revision from before `forget` accepted; a text that
+  comes back different; `due` in a wrong order, over its limit, or with a record that has no `purge_at`; counters that do not add up; a write
+  lost when many threads save at once.
 - `examples/assistant.rs`: recall before the answer, learn after it on a background thread, then undo. It needs neither a
   model nor a database.
 - **A small program outside the workspace** depends on the package as an app does. CI builds and runs it on Linux, macOS and
@@ -596,14 +617,14 @@ Before the release, and written here:
 An app may replace the core (`.wasm`) apart from its own program, and go back to the earlier one, without losing
 notes.
 
-**One version number** for the core and both wrappers: `Cargo.toml`, `js/package.json`, `Version` in the Go package
+**One version number** for the core and the wrappers: `Cargo.toml` (both packages take it from there), `js/package.json`, `Version` in the Go package
 and the first heading of `CHANGELOG.md` say the same, and CI checks it. A release is the tag `vX.Y.Z`. Go looks for a
 module in a folder under a tag of its own, so the same commit also gets `go/vX.Y.Z`.
 
 **The call `version`** needs no state:
 
 ```json
-{"ok":true,"version":"0.3.1","contract":1,"reads":[1],"writes":1}
+{"ok":true,"version":"0.4.0","contract":1,"reads":[1],"writes":1}
 ```
 
 `contract` is the number of the agreement between a core and a wrapper: the calls, their arguments and replies, and
